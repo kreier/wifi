@@ -16,7 +16,7 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
 
   console.log(`[Cron] Aggregating daily summaries for date ${yesterdayStr} (${startOfYesterday} to ${endOfYesterday})...`);
 
-  // 1. Aggregate yesterday's measurements into daily_summaries
+  // 1. Aggregate yesterday's measurements into daily_summaries (uses idx_measurements_timestamp)
   try {
     await env.DB.prepare(`
       INSERT OR REPLACE INTO daily_summaries (
@@ -55,47 +55,49 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
     console.error("[Cron] Error aggregating daily summaries:", err);
   }
 
+  // Fetch registered stations directly (4 rows read instead of 44,000-row 3-table UNION!)
+  let stationList: { station_id: string }[] = [];
+  try {
+    const stationsResult = await env.DB.prepare("SELECT station_id FROM stations").all<{ station_id: string }>();
+    stationList = stationsResult.results || [];
+  } catch (err) {
+    console.error("[Cron] Error fetching station list:", err);
+  }
+
   // 1b. Aggregate yesterday's 48 30-minute intervals into daily_30min_summaries
   try {
-    console.log(`[Cron] Aggregating 48 30-minute intervals for ${yesterdayStr}...`);
-    // Find all active stations from yesterday
-    const stationsResult = await env.DB.prepare(`
-      SELECT DISTINCT station_id FROM (
-        SELECT station_id FROM measurements WHERE timestamp >= ? AND timestamp < ?
-        UNION
-        SELECT station_id FROM station_channel_utilization WHERE timestamp >= ? AND timestamp < ?
-        UNION
-        SELECT station_id FROM station_bluetooth_summary WHERE timestamp >= ? AND timestamp < ?
-      )
-    `)
-    .bind(startOfYesterday, endOfYesterday, startOfYesterday, endOfYesterday, startOfYesterday, endOfYesterday)
-    .all<{ station_id: string }>();
+    console.log(`[Cron] Aggregating 48 30-minute intervals for ${yesterdayStr} across ${stationList.length} stations...`);
 
-    const stationList = stationsResult.results || [];
     for (const st of stationList) {
       const stationId = st.station_id;
 
-      // Group channel max utilization by 30-minute slot
+      // Read compact channel scans (1 row per scan instead of 13!)
       const chanRes = await env.DB.prepare(`
-        SELECT
-          CAST((timestamp - ?) / 1800 AS INTEGER) as slot_idx,
-          channel,
-          MAX(airtime_pct) as max_airtime
-        FROM station_channel_utilization
+        SELECT timestamp, channels_json
+        FROM station_channel_scans
         WHERE station_id = ? AND timestamp >= ? AND timestamp < ?
-        GROUP BY slot_idx, channel
       `)
-      .bind(startOfYesterday, stationId, startOfYesterday, endOfYesterday)
-      .all<{ slot_idx: number; channel: number; max_airtime: number }>();
+      .bind(stationId, startOfYesterday, endOfYesterday)
+      .all<{ timestamp: number; channels_json: string }>();
 
       const chanBySlot: Record<number, number[]> = {};
       for (const r of (chanRes.results || [])) {
-        if (!chanBySlot[r.slot_idx]) {
-          chanBySlot[r.slot_idx] = new Array(13).fill(0);
+        const slotIdx = Math.min(47, Math.max(0, Math.floor((r.timestamp - startOfYesterday) / 1800)));
+        if (!chanBySlot[slotIdx]) {
+          chanBySlot[slotIdx] = new Array(13).fill(0);
         }
-        if (r.channel >= 1 && r.channel <= 13) {
-          chanBySlot[r.slot_idx][r.channel - 1] = r.max_airtime;
-        }
+        try {
+          const arr = JSON.parse(r.channels_json);
+          if (Array.isArray(arr)) {
+            for (const item of arr) {
+              const ch = item.c ?? item.channel;
+              const air = Number(item.a ?? item.airtime_pct ?? 0);
+              if (ch >= 1 && ch <= 13 && air > chanBySlot[slotIdx][ch - 1]) {
+                chanBySlot[slotIdx][ch - 1] = air;
+              }
+            }
+          }
+        } catch {}
       }
 
       // Group bluetooth max unique BLE and Classic by 30-minute slot
@@ -133,34 +135,40 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
         batBySlot[r.slot_idx] = r.max_bat;
       }
 
-      // Build 48 statements and batch insert
+      // Build statements only for active slots and batch upsert
       const stmts: D1PreparedStatement[] = [];
       for (let slot = 0; slot < 48; slot++) {
+        const hasData = chanBySlot[slot] || btBySlot[slot] || batBySlot[slot] !== undefined;
+        if (!hasData) continue;
+
         const slotStartTs = startOfYesterday + (slot * 1800);
         const chanArr = chanBySlot[slot] || new Array(13).fill(0);
         const btData = btBySlot[slot] || { max_ble: 0, max_classic: 0 };
         const batMv = batBySlot[slot] ?? null;
 
-        const hasData = chanBySlot[slot] || btBySlot[slot] || batBySlot[slot] !== undefined;
-        if (hasData) {
-          stmts.push(
-            env.DB.prepare(`
-              INSERT OR REPLACE INTO daily_30min_summaries (
-                station_id, date, interval_index, start_timestamp,
-                channel_max_airtime, ble_max_unique, classic_max, battery_mv
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            `).bind(
-              stationId,
-              yesterdayStr,
-              slot,
-              slotStartTs,
-              JSON.stringify(chanArr),
-              btData.max_ble,
-              btData.max_classic,
-              batMv
-            )
-          );
-        }
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO daily_30min_summaries (
+              station_id, date, interval_index, start_timestamp,
+              channel_max_airtime, ble_max_unique, classic_max, battery_mv
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(station_id, date, interval_index) DO UPDATE SET
+              start_timestamp = excluded.start_timestamp,
+              channel_max_airtime = excluded.channel_max_airtime,
+              ble_max_unique = MAX(daily_30min_summaries.ble_max_unique, excluded.ble_max_unique),
+              classic_max = MAX(daily_30min_summaries.classic_max, excluded.classic_max),
+              battery_mv = COALESCE(excluded.battery_mv, daily_30min_summaries.battery_mv)
+          `).bind(
+            stationId,
+            yesterdayStr,
+            slot,
+            slotStartTs,
+            JSON.stringify(chanArr),
+            btData.max_ble,
+            btData.max_classic,
+            batMv
+          )
+        );
       }
 
       if (stmts.length > 0) {
@@ -172,48 +180,46 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
     console.error("[Cron] Error aggregating 48 30-minute summaries:", err);
   }
 
-  // 2. Purge raw measurements and scan surveys older than 30 days
+  // 2. Purge raw records older than 30 days using indexed per-station DELETEs (avoids full table scans!)
   const retentionCutoff = now - (30 * 86400);
   console.log(`[Cron] Purging raw records older than ${retentionCutoff} (30 days retention)...`);
 
   try {
+    // measurements has idx_measurements_timestamp so global DELETE is indexed
     const purgeM = await env.DB.prepare("DELETE FROM measurements WHERE timestamp < ?")
       .bind(retentionCutoff)
       .run();
     console.log(`[Cron] Purged ${purgeM.meta?.changes ?? 0} expired measurements.`);
 
-    // Purge discovered APs not seen in 30 days
-    const purgeAps = await env.DB.prepare("DELETE FROM station_discovered_aps WHERE last_seen < ?")
-      .bind(retentionCutoff)
-      .run();
-    console.log(`[Cron] Purged ${purgeAps.meta?.changes ?? 0} expired discovered APs.`);
+    // Per-station indexed purges for tables indexed on (station_id, timestamp/last_seen)
+    let totalPurgedAps = 0;
+    let totalPurgedBat = 0;
+    let totalPurgedBt = 0;
+    let totalPurgedCh = 0;
 
-    // Purge battery history older than 30 days
-    try {
-      const purgeBat = await env.DB.prepare("DELETE FROM station_battery_history WHERE timestamp < ?")
-        .bind(retentionCutoff)
-        .run();
-      console.log(`[Cron] Purged ${purgeBat.meta?.changes ?? 0} expired battery history records.`);
-    } catch {
-      // Table may not exist yet if migration pending
+    for (const st of stationList) {
+      const sid = st.station_id;
+      const results = await env.DB.batch([
+        env.DB.prepare("DELETE FROM station_discovered_aps WHERE station_id = ? AND last_seen < ?").bind(sid, retentionCutoff),
+        env.DB.prepare("DELETE FROM station_battery_history WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
+        env.DB.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
+        env.DB.prepare("DELETE FROM station_channel_scans WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff)
+      ]);
+      totalPurgedAps += results[0]?.meta?.changes ?? 0;
+      totalPurgedBat += results[1]?.meta?.changes ?? 0;
+      totalPurgedBt += results[2]?.meta?.changes ?? 0;
+      totalPurgedCh += results[3]?.meta?.changes ?? 0;
     }
 
-    // Purge bluetooth summary older than 30 days
-    try {
-      const purgeBt = await env.DB.prepare("DELETE FROM station_bluetooth_summary WHERE timestamp < ?")
-        .bind(retentionCutoff)
-        .run();
-      console.log(`[Cron] Purged ${purgeBt.meta?.changes ?? 0} expired bluetooth summary records.`);
-    } catch {
-      // Table may not exist yet if migration pending
-    }
+    console.log(
+      `[Cron] Purged expired records — APs: ${totalPurgedAps}, Battery: ${totalPurgedBat}, BT: ${totalPurgedBt}, Channel scans: ${totalPurgedCh}.`
+    );
 
     // Purge cached overviews older than 1 day
     const purgeCache = await env.DB.prepare("DELETE FROM station_overview_cache WHERE cached_at < ?")
       .bind(now - 86400)
       .run();
     console.log(`[Cron] Purged ${purgeCache.meta?.changes ?? 0} expired cached overviews.`);
-
   } catch (err) {
     console.error("[Cron] Error purging old telemetry records:", err);
   }

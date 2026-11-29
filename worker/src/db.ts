@@ -46,7 +46,7 @@ export class Database {
       this.db.prepare("UPDATE station_latest_measurements SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_latest_scan SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_discovered_aps SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE station_channel_utilization SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_channel_scans SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_network_diagnostics SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE daily_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_overview_cache SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
@@ -314,23 +314,55 @@ export class Database {
     return result.results;
   }
 
-  async getLatestSurvey(stationId: string): Promise<ScanSurveyRecord[]> {
+  async getLatestSurveyWithTimestamp(stationId: string): Promise<{ timestamp: number | null; scan_duration_ms: number | null; surveys: ScanSurveyRecord[] }> {
     const cached = await this.db
-      .prepare("SELECT scan_json FROM station_latest_scan WHERE station_id = ?")
+      .prepare("SELECT timestamp, scan_duration_ms, scan_json FROM station_latest_scan WHERE station_id = ?")
       .bind(stationId)
-      .first<{ scan_json: string }>();
+      .first<{ timestamp: number; scan_duration_ms: number | null; scan_json: string }>();
 
     if (cached && cached.scan_json) {
       try {
         const list = JSON.parse(cached.scan_json) as ScanSurveyRecord[];
-        return list.map(item => ({
-          ...item,
-          bssid: item.bssid ? item.bssid.trim().toUpperCase() : item.bssid
-        }));
+        return {
+          timestamp: cached.timestamp ?? null,
+          scan_duration_ms: cached.scan_duration_ms ?? null,
+          surveys: list.map(item => ({
+            ...item,
+            bssid: item.bssid ? item.bssid.trim().toUpperCase() : item.bssid
+          }))
+        };
       } catch {}
     }
 
-    return [];
+    return { timestamp: cached?.timestamp ?? null, scan_duration_ms: cached?.scan_duration_ms ?? null, surveys: [] };
+  }
+
+  async getLatestSurvey(stationId: string): Promise<ScanSurveyRecord[]> {
+    const res = await this.getLatestSurveyWithTimestamp(stationId);
+    return res.surveys;
+  }
+
+  deriveInactiveSurveys(
+    latestScanTs: number | null,
+    latestSurvey: ScanSurveyRecord[],
+    allDiscoveredAps: InactiveSurveyRecord[]
+  ): InactiveSurveyRecord[] {
+    if (!latestScanTs) return [];
+    const activeBssids = new Set<string>();
+    for (const item of latestSurvey) {
+      if (item.bssid) activeBssids.add(item.bssid.trim().toUpperCase());
+    }
+    const since24h = latestScanTs - 86400;
+    const seenInactive = new Set<string>();
+    const filtered: InactiveSurveyRecord[] = [];
+    for (const row of allDiscoveredAps) {
+      if (row.last_seen < since24h || row.last_seen >= latestScanTs) continue;
+      const upBssid = (row.bssid || "").trim().toUpperCase();
+      if (!upBssid || activeBssids.has(upBssid) || seenInactive.has(upBssid)) continue;
+      seenInactive.add(upBssid);
+      filtered.push({ ...row, bssid: upBssid });
+    }
+    return filtered;
   }
 
   async getInactiveSurveys(stationId: string): Promise<InactiveSurveyRecord[]> {
@@ -392,6 +424,19 @@ export class Database {
     return result.results.reverse(); // Chronological order
   }
 
+  async getRecentMeasurementsSince(stationId: string, sinceTimestamp: number, limit: number = 2500): Promise<MeasurementRecord[]> {
+    const result = await this.db
+      .prepare(`
+        SELECT * FROM measurements
+        WHERE station_id = ? AND timestamp >= ?
+        ORDER BY timestamp DESC
+        LIMIT ?
+      `)
+      .bind(stationId, sinceTimestamp, limit)
+      .all<MeasurementRecord>();
+    return result.results.reverse(); // Chronological order
+  }
+
   async getDailySummaries(stationId: string, limitDays: number = 30) {
     const result = await this.db
       .prepare(`
@@ -405,14 +450,19 @@ export class Database {
     return result.results;
   }
 
-  // 10-minute Overview Temporary Dataset Cache
-  async getOverviewCache(stationId: string, maxAgeSec: number = 600): Promise<string | null> {
+  // Overview Temporary Dataset Cache
+  async getOverviewCacheWithMeta(stationId: string, maxAgeSec: number = 21600): Promise<{ cached_at: number; data: string } | null> {
     const minCachedAt = Math.floor(Date.now() / 1000) - maxAgeSec;
     const result = await this.db
-      .prepare("SELECT data FROM station_overview_cache WHERE station_id = ? AND cached_at >= ?")
+      .prepare("SELECT cached_at, data FROM station_overview_cache WHERE station_id = ? AND cached_at >= ?")
       .bind(stationId, minCachedAt)
-      .first<{ data: string }>();
-    return result?.data ?? null;
+      .first<{ cached_at: number; data: string }>();
+    return result ?? null;
+  }
+
+  async getOverviewCache(stationId: string, maxAgeSec: number = 21600): Promise<string | null> {
+    const res = await this.getOverviewCacheWithMeta(stationId, maxAgeSec);
+    return res?.data ?? null;
   }
 
   async setOverviewCache(stationId: string, data: string): Promise<void> {
@@ -576,6 +626,40 @@ export class Database {
     return result.results || [];
   }
 
+  private expandChannelScanRow(
+    stationId: string,
+    timestamp: number,
+    scanDurationMs: number | null,
+    channelsJson: string
+  ): ChannelUtilizationRecord[] {
+    try {
+      const arr = JSON.parse(channelsJson);
+      if (!Array.isArray(arr)) return [];
+      const records: ChannelUtilizationRecord[] = [];
+      for (const item of arr) {
+        const ch = item.c ?? item.channel;
+        if (typeof ch !== "number") continue;
+        const hist = item.h ?? item.rssi_hist;
+        records.push({
+          station_id: stationId,
+          timestamp,
+          channel: ch,
+          mgmt_frames: item.m ?? item.mgmt_frames ?? 0,
+          data_frames: item.d ?? item.data_frames ?? 0,
+          ctrl_frames: item.r ?? item.ctrl_frames ?? 0,
+          rssi_hist: typeof hist === "string" ? hist : JSON.stringify(Array.isArray(hist) ? hist : []),
+          unique_transmitters: item.u ?? item.unique_transmitters ?? 0,
+          airtime_pct: item.a ?? item.airtime_pct ?? 0,
+          scan_duration_ms: scanDurationMs ?? null
+        });
+      }
+      records.sort((a, b) => a.channel - b.channel);
+      return records;
+    } catch {
+      return [];
+    }
+  }
+
   async saveChannelUtilization(
     stationId: string,
     timestamp: number,
@@ -584,41 +668,28 @@ export class Database {
   ): Promise<number> {
     if (!metrics || metrics.length === 0) return 0;
 
-    const statements: D1PreparedStatement[] = [];
-    for (const m of metrics) {
-      const rssiStr = Array.isArray(m.rssi_hist) ? JSON.stringify(m.rssi_hist) : "[]";
-      statements.push(
-        this.db
-          .prepare(`
-            INSERT INTO station_channel_utilization (
-              station_id, timestamp, channel, mgmt_frames, data_frames,
-              ctrl_frames, rssi_hist, unique_transmitters, airtime_pct, scan_duration_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(station_id, timestamp, channel) DO UPDATE SET
-              mgmt_frames = excluded.mgmt_frames,
-              data_frames = excluded.data_frames,
-              ctrl_frames = excluded.ctrl_frames,
-              rssi_hist = excluded.rssi_hist,
-              unique_transmitters = excluded.unique_transmitters,
-              airtime_pct = excluded.airtime_pct,
-              scan_duration_ms = excluded.scan_duration_ms
-          `)
-          .bind(
-            stationId,
-            timestamp,
-            m.channel,
-            m.mgmt_frames || 0,
-            m.data_frames || 0,
-            m.ctrl_frames || 0,
-            rssiStr,
-            m.unique_transmitters || 0,
-            m.airtime_pct || 0,
-            scanDurationMs ?? null
-          )
-      );
-    }
+    // Pack all 13 channels into a single compact JSON row (13x fewer rows written & read!)
+    const compact = metrics.map(m => ({
+      c: m.channel,
+      m: m.mgmt_frames || 0,
+      d: m.data_frames || 0,
+      r: m.ctrl_frames || 0,
+      h: Array.isArray(m.rssi_hist) ? m.rssi_hist : [],
+      u: m.unique_transmitters || 0,
+      a: m.airtime_pct || 0
+    }));
 
-    await this.db.batch(statements);
+    await this.db
+      .prepare(`
+        INSERT INTO station_channel_scans (station_id, timestamp, scan_duration_ms, channels_json)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(station_id, timestamp) DO UPDATE SET
+          scan_duration_ms = excluded.scan_duration_ms,
+          channels_json = excluded.channels_json
+      `)
+      .bind(stationId, timestamp, scanDurationMs ?? null, JSON.stringify(compact))
+      .run();
+
     return metrics.length;
   }
 
@@ -626,37 +697,36 @@ export class Database {
     const sinceTime = Math.floor(Date.now() / 1000) - (hours * 3600);
     const result = await this.db
       .prepare(`
-        SELECT * FROM station_channel_utilization
+        SELECT timestamp, scan_duration_ms, channels_json
+        FROM station_channel_scans
         WHERE station_id = ? AND timestamp >= ?
-        ORDER BY timestamp ASC, channel ASC
+        ORDER BY timestamp ASC
       `)
       .bind(stationId, sinceTime)
-      .all<ChannelUtilizationRecord>();
-    return result.results || [];
+      .all<{ timestamp: number; scan_duration_ms: number | null; channels_json: string }>();
+
+    const expanded: ChannelUtilizationRecord[] = [];
+    for (const row of (result.results || [])) {
+      const items = this.expandChannelScanRow(stationId, row.timestamp, row.scan_duration_ms, row.channels_json);
+      for (const item of items) expanded.push(item);
+    }
+    return expanded;
   }
 
   async getLatestChannelUtilization(stationId: string): Promise<ChannelUtilizationRecord[]> {
-    const latestTimestampRow = await this.db
+    const latest = await this.db
       .prepare(`
-        SELECT timestamp FROM station_channel_utilization
+        SELECT timestamp, scan_duration_ms, channels_json
+        FROM station_channel_scans
         WHERE station_id = ?
         ORDER BY timestamp DESC
         LIMIT 1
       `)
       .bind(stationId)
-      .first<{ timestamp: number }>();
+      .first<{ timestamp: number; scan_duration_ms: number | null; channels_json: string }>();
 
-    if (!latestTimestampRow || !latestTimestampRow.timestamp) return [];
-
-    const result = await this.db
-      .prepare(`
-        SELECT * FROM station_channel_utilization
-        WHERE station_id = ? AND timestamp = ?
-        ORDER BY channel ASC
-      `)
-      .bind(stationId, latestTimestampRow.timestamp)
-      .all<ChannelUtilizationRecord>();
-    return result.results || [];
+    if (!latest || !latest.channels_json) return [];
+    return this.expandChannelScanRow(stationId, latest.timestamp, latest.scan_duration_ms, latest.channels_json);
   }
 
   async getLatestScanDuration(stationId: string): Promise<number | null> {
@@ -964,13 +1034,145 @@ export class Database {
     }
   }
 
+  async getRecentBluetoothBundle(
+    stationId: string,
+    hours: number = 24,
+    latestBtInput?: BluetoothRecord | null
+  ): Promise<{ history: BluetoothRecord[]; recentDevices: InactiveBluetoothRecord[] }> {
+    const latestBt = latestBtInput !== undefined ? latestBtInput : await this.getLatestBluetooth(stationId);
+    const activeKeys = new Set<string>();
+    const seenMap = new Map<string, InactiveBluetoothRecord>();
+    const nowSec = Math.floor(Date.now() / 1000);
+    let latestTime = nowSec;
+
+    if (latestBt) {
+      if (latestBt.timestamp) latestTime = latestBt.timestamp;
+      if (latestBt.devices_json) {
+        try {
+          const parsed = JSON.parse(latestBt.devices_json);
+          for (const d of (parsed.ble_devices || [])) {
+            const k = (d.address || d.fingerprint || '').trim().toUpperCase();
+            if (k) {
+              activeKeys.add(k);
+              seenMap.set(k, {
+                type: 'ble',
+                address: d.address,
+                addr_type: d.addr_type,
+                name: d.name,
+                vendor: d.vendor,
+                category: d.category,
+                rssi: typeof d.rssi === 'number' ? d.rssi : null,
+                fingerprint: d.fingerprint,
+                last_seen: latestTime,
+                is_active: true
+              });
+            }
+          }
+          for (const cd of (parsed.classic_devices || [])) {
+            const k = (cd.address || '').trim().toUpperCase();
+            if (k) {
+              activeKeys.add(k);
+              seenMap.set(k, {
+                type: 'classic',
+                address: cd.address,
+                name: cd.name,
+                dev_class: cd.dev_class,
+                cod: cd.cod,
+                rssi: typeof cd.rssi === 'number' ? cd.rssi : null,
+                last_seen: latestTime,
+                is_active: true
+              });
+            }
+          }
+        } catch {}
+      }
+    }
+
+    const cutoff = nowSec - (hours * 3600);
+    const history: BluetoothRecord[] = [];
+    try {
+      const res = await this.db.prepare(`
+        SELECT id, station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
+               ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
+               ble_audio, ble_other, classic_total, scan_duration_ms, devices_json
+        FROM station_bluetooth_summary
+        WHERE station_id = ? AND timestamp >= ?
+        ORDER BY timestamp DESC
+      `).bind(stationId, cutoff).all<BluetoothRecord>();
+
+      const rows = res.results || [];
+      for (const row of rows) {
+        if (row.devices_json) {
+          try {
+            const parsed = JSON.parse(row.devices_json);
+            for (const d of (parsed.ble_devices || [])) {
+              const key = (d.address || d.fingerprint || '').trim().toUpperCase();
+              if (!key) continue;
+              if (!seenMap.has(key)) {
+                seenMap.set(key, {
+                  type: 'ble',
+                  address: d.address,
+                  addr_type: d.addr_type,
+                  name: d.name,
+                  vendor: d.vendor,
+                  category: d.category,
+                  rssi: typeof d.rssi === 'number' ? d.rssi : null,
+                  fingerprint: d.fingerprint,
+                  last_seen: row.timestamp,
+                  is_active: activeKeys.has(key)
+                });
+              } else {
+                const existing = seenMap.get(key)!;
+                if (typeof d.rssi === 'number' && (existing.rssi == null || d.rssi > existing.rssi)) {
+                  existing.rssi = d.rssi;
+                }
+              }
+            }
+            for (const cd of (parsed.classic_devices || [])) {
+              const key = (cd.address || '').trim().toUpperCase();
+              if (!key) continue;
+              if (!seenMap.has(key)) {
+                seenMap.set(key, {
+                  type: 'classic',
+                  address: cd.address,
+                  name: cd.name,
+                  dev_class: cd.dev_class,
+                  cod: cd.cod,
+                  rssi: typeof cd.rssi === 'number' ? cd.rssi : null,
+                  last_seen: row.timestamp,
+                  is_active: activeKeys.has(key)
+                });
+              } else {
+                const existing = seenMap.get(key)!;
+                if (typeof cd.rssi === 'number' && (existing.rssi == null || cd.rssi > existing.rssi)) {
+                  existing.rssi = cd.rssi;
+                }
+              }
+            }
+          } catch {}
+        }
+        // Strip heavy devices_json from the history array
+        const { devices_json: _omit, ...summaryRow } = row;
+        history.push(summaryRow);
+      }
+
+      history.reverse(); // Chronological ASC
+      const list = Array.from(seenMap.values());
+      list.sort((a, b) => b.last_seen - a.last_seen);
+      return { history, recentDevices: list };
+    } catch (e) {
+      console.error("[Database] Error getting recent bluetooth bundle:", e);
+      return { history: [], recentDevices: Array.from(seenMap.values()) };
+    }
+  }
+
   async getDaily30MinSummaries(stationId: string, days: number = 7): Promise<any[]> {
     const cutoffTs = Math.floor(Date.now() / 1000) - (days * 86400);
     try {
       const res = await this.db.prepare(`
         SELECT * FROM daily_30min_summaries
         WHERE station_id = ? AND start_timestamp >= ?
-        ORDER BY date ASC, interval_index ASC
+        ORDER BY start_timestamp ASC
       `).bind(stationId, cutoffTs).all();
       return res.results || [];
     } catch {
@@ -1050,11 +1252,12 @@ export class Database {
       { table: "station_battery_history", avgBytes: 48, desc: "ADC battery voltage & power mode history" },
       { table: "station_network_diagnostics_history", avgBytes: 650, desc: "Firewall & network configuration changes" },
       { table: "station_overview_cache", avgBytes: 2100, desc: "Level 2 fast snapshot cache for UI dashboards" },
-      { table: "station_channel_utilization", avgBytes: 200, desc: "13-channel airtime utilization records" },
+      { table: "station_channel_scans", avgBytes: 950, desc: "Compact 13-channel airtime utilization scans (1 row/scan)" },
       { table: "station_network_diagnostics", avgBytes: 400, desc: "Latest network diagnostics snapshot" },
       { table: "station_latest_measurements", avgBytes: 250, desc: "Latest measurement snapshot per network" },
       { table: "station_latest_bluetooth", avgBytes: 300, desc: "Latest Bluetooth scan snapshot per station" },
       { table: "stations", avgBytes: 350, desc: "Fleet registered edge devices & tokens" },
+      { table: "d1_usage_daily", avgBytes: 120, desc: "Daily Cloudflare D1 read/write utilization history" },
     ];
 
     try {
@@ -1195,7 +1398,7 @@ export class Database {
         this.db.prepare("DELETE FROM station_latest_measurements WHERE station_id = ?").bind(stationId),
         this.db.prepare("DELETE FROM station_latest_scan WHERE station_id = ?").bind(stationId),
         this.db.prepare("DELETE FROM station_discovered_aps WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_channel_utilization WHERE station_id = ?").bind(stationId),
+        this.db.prepare("DELETE FROM station_channel_scans WHERE station_id = ?").bind(stationId),
         this.db.prepare("DELETE FROM station_network_diagnostics WHERE station_id = ?").bind(stationId),
         this.db.prepare("DELETE FROM station_network_diagnostics_history WHERE station_id = ?").bind(stationId),
         this.db.prepare("DELETE FROM station_battery_history WHERE station_id = ?").bind(stationId),
@@ -1220,7 +1423,7 @@ export class Database {
     let measQuery = "DELETE FROM measurements WHERE timestamp >= ? AND timestamp <= ?";
     let apsQuery = "DELETE FROM station_discovered_aps WHERE last_seen >= ? AND last_seen <= ?";
     let btQuery = "DELETE FROM station_bluetooth_summary WHERE timestamp >= ? AND timestamp <= ?";
-    let chQuery = "DELETE FROM station_channel_utilization WHERE timestamp >= ? AND timestamp <= ?";
+    let chQuery = "DELETE FROM station_channel_scans WHERE timestamp >= ? AND timestamp <= ?";
     let batQuery = "DELETE FROM station_battery_history WHERE timestamp >= ? AND timestamp <= ?";
     const params: any[] = [fromTs, toTs];
 
@@ -1329,34 +1532,42 @@ export class Database {
       }
     }
 
-    // 3. Channel Utilization / Spectrum
+    // 3. Channel Utilization / Spectrum (scan compact JSON scans, bounded to recent 1000 scans)
     let chQuery = `
-      SELECT id, station_id, timestamp, channel, airtime_pct, unique_transmitters
-      FROM station_channel_utilization
-      WHERE (airtime_pct > 100 OR airtime_pct < 0 OR unique_transmitters > 300)
+      SELECT rowid as id, station_id, timestamp, channels_json
+      FROM station_channel_scans
     `;
     const chParams: any[] = [];
     if (hasStation) {
-      chQuery += " AND station_id = ?";
+      chQuery += " WHERE station_id = ?";
       chParams.push(stationId);
     }
-    chQuery += " ORDER BY timestamp DESC LIMIT 100";
+    chQuery += " ORDER BY timestamp DESC LIMIT 1000";
     const chRows = await this.db.prepare(chQuery).bind(...chParams).all<any>();
     if (chRows.results) {
+      let chOutliers = 0;
       for (const r of chRows.results) {
-        outliers.push({
-          id: r.id,
-          table: "station_channel_utilization",
-          station_id: r.station_id,
-          timestamp: r.timestamp,
-          date_formatted: new Date(r.timestamp * 1000).toISOString().replace("T", " ").substring(0, 19) + " UTC",
-          metric: `Ch ${r.channel} Airtime`,
-          value: `${r.airtime_pct}% (${r.unique_transmitters} transmitters)`,
-          reason: r.airtime_pct > 100 || r.airtime_pct < 0
-            ? `Airtime utilization (${r.airtime_pct}%) outside valid 0-100% boundary`
-            : `Excessive unique transmitters (${r.unique_transmitters}) on ch ${r.channel}`,
-          severity: r.airtime_pct > 100 || r.airtime_pct < 0 ? "critical" : "warning"
-        });
+        if (chOutliers >= 100) break;
+        const channels = this.expandChannelScanRow(r.station_id, r.timestamp, null, r.channels_json || "[]");
+        for (const ch of channels) {
+          if (ch.airtime_pct > 100 || ch.airtime_pct < 0 || ch.unique_transmitters > 300) {
+            outliers.push({
+              id: r.id,
+              table: "station_channel_scans",
+              station_id: r.station_id,
+              timestamp: r.timestamp,
+              date_formatted: new Date(r.timestamp * 1000).toISOString().replace("T", " ").substring(0, 19) + " UTC",
+              metric: `Ch ${ch.channel} Airtime`,
+              value: `${ch.airtime_pct}% (${ch.unique_transmitters} transmitters)`,
+              reason: ch.airtime_pct > 100 || ch.airtime_pct < 0
+                ? `Airtime utilization (${ch.airtime_pct}%) outside valid 0-100% boundary`
+                : `Excessive unique transmitters (${ch.unique_transmitters}) on ch ${ch.channel}`,
+              severity: ch.airtime_pct > 100 || ch.airtime_pct < 0 ? "critical" : "warning"
+            });
+            chOutliers++;
+            break; // One outlier entry per scan row
+          }
+        }
       }
     }
 
@@ -1437,7 +1648,7 @@ export class Database {
     const allowedTables = [
       "station_bluetooth_summary",
       "daily_30min_summaries",
-      "station_channel_utilization",
+      "station_channel_scans",
       "measurements",
       "station_battery_history"
     ];
@@ -1447,8 +1658,8 @@ export class Database {
 
     for (const item of items) {
       if (!allowedTables.includes(item.table)) continue;
-      if (item.table === "station_battery_history") {
-        stmts.push(this.db.prepare("DELETE FROM station_battery_history WHERE rowid = ?").bind(item.id));
+      if (item.table === "station_battery_history" || item.table === "station_channel_scans") {
+        stmts.push(this.db.prepare(`DELETE FROM ${item.table} WHERE rowid = ?`).bind(item.id));
       } else {
         stmts.push(this.db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).bind(item.id));
       }

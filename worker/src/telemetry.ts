@@ -1,6 +1,14 @@
-import { Env, TelemetryCyclePayload, MeasurementRecord, ScanSurveyRecord } from "./types";
+import {
+  Env,
+  TelemetryCyclePayload,
+  MeasurementRecord,
+  ScanSurveyRecord,
+  ChannelUtilizationRecord,
+  BluetoothPayload,
+  NetworkDiagnosticsPayload
+} from "./types";
 import { Database } from "./db";
-import { invalidateMemoryCache } from "./api";
+import { invalidateMemoryCache, patchOverviewCacheOnTelemetry } from "./api";
 
 export async function handleTelemetry(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") {
@@ -44,12 +52,15 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   const cycles: TelemetryCyclePayload[] = Array.isArray(rawBody) ? rawBody : [rawBody as TelemetryCyclePayload];
 
   // Auto-sync station name & description if changed in captive portal
+  let wasRenamed = false;
   for (const c of cycles) {
     if (c.station_id && c.station_id.trim() && c.station_id.trim() !== station.station_id) {
       const newStationId = c.station_id.trim();
       console.log(`[Telemetry] Station rename detected from '${station.station_id}' to '${newStationId}'`);
       await db.renameStation(station.station_id, newStationId);
+      invalidateMemoryCache(station.station_id);
       station.station_id = newStationId;
+      wasRenamed = true;
     }
     if (c.description && c.description.trim() && c.description.trim() !== station.description) {
       const newDesc = c.description.trim();
@@ -62,9 +73,24 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   const measurementsToInsert: MeasurementRecord[] = [];
   const surveysToInsert: ScanSurveyRecord[] = [];
   const batteryRecordsToInsert: { station_id: string; timestamp: number; battery_mv: number }[] = [];
+  const channelRecordsForCache: ChannelUtilizationRecord[] = [];
+  const bluetoothUpdatesForCache: { timestamp: number; payload: BluetoothPayload }[] = [];
+  const diagnosticsUpdatesForCache: { timestamp: number; payload: NetworkDiagnosticsPayload }[] = [];
+  const daily30MinUpdatesForCache: {
+    date: string;
+    interval_index: number;
+    start_timestamp: number;
+    channel_max_airtime: string | null;
+    ble_max_unique: number;
+    classic_max: number;
+    battery_mv: number | null;
+  }[] = [];
+
   const serverNow = Math.floor(Date.now() / 1000);
   let latestTimestamp = station.last_seen || 0;
+  let latestScanTimestamp: number | null = null;
   let latestScanDuration: number | null = null;
+  let latestChannelTimestamp: number | null = null;
   let insertedChannels = 0;
 
   for (const cycle of cycles) {
@@ -125,13 +151,15 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       if (Array.isArray(cycle.diagnostics)) {
         for (const d of cycle.diagnostics) {
           await db.saveNetworkDiagnostics(station.station_id, cycleTime, d);
+          diagnosticsUpdatesForCache.push({ timestamp: cycleTime, payload: d });
         }
       } else {
         await db.saveNetworkDiagnostics(station.station_id, cycleTime, cycle.diagnostics);
+        diagnosticsUpdatesForCache.push({ timestamp: cycleTime, payload: cycle.diagnostics });
       }
     }
 
-    // Process 30-minute promiscuous channel utilization metrics if present
+    // Process 30-minute promiscuous channel utilization metrics if present (1 compact row/scan)
     if (Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) {
       insertedChannels += await db.saveChannelUtilization(
         station.station_id,
@@ -139,11 +167,29 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
         scanDuration,
         cycle.channel_utilization
       );
+      if (latestChannelTimestamp === null || cycleTime >= latestChannelTimestamp) {
+        latestChannelTimestamp = cycleTime;
+      }
+      for (const cu of cycle.channel_utilization) {
+        channelRecordsForCache.push({
+          station_id: station.station_id,
+          timestamp: cycleTime,
+          channel: cu.channel,
+          mgmt_frames: cu.mgmt_frames || 0,
+          data_frames: cu.data_frames || 0,
+          ctrl_frames: cu.ctrl_frames || 0,
+          rssi_hist: Array.isArray(cu.rssi_hist) ? JSON.stringify(cu.rssi_hist) : "[]",
+          unique_transmitters: cu.unique_transmitters || 0,
+          airtime_pct: cu.airtime_pct || 0,
+          scan_duration_ms: scanDuration
+        });
+      }
     }
 
     // Process Bluetooth BLE and Classic telemetry if present
     if (cycle.bluetooth) {
       await db.saveBluetoothTelemetry(station.station_id, cycleTime, cycle.bluetooth);
+      bluetoothUpdatesForCache.push({ timestamp: cycleTime, payload: cycle.bluetooth });
     }
 
     // Real-time indexing into daily_30min_summaries for instantaneous 7-day and 24h heatmap rendering
@@ -159,18 +205,35 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       }
       const bleMax = cycle.bluetooth?.ble_unique_devices ?? 0;
       const classicMax = cycle.bluetooth?.classic_total ?? 0;
+      const chanJson = chanAirtimeArr ? JSON.stringify(chanAirtimeArr) : null;
       await db.upsertDaily30MinSummary(
         station.station_id,
         cycleTime,
-        chanAirtimeArr ? JSON.stringify(chanAirtimeArr) : null,
+        chanJson,
         bleMax,
         classicMax,
         batMv
       );
+
+      const d = new Date(cycleTime * 1000);
+      const dateStr = d.toISOString().split("T")[0];
+      const secInDay = (d.getUTCHours() * 3600) + (d.getUTCMinutes() * 60) + d.getUTCSeconds();
+      const intervalIndex = Math.min(47, Math.max(0, Math.floor(secInDay / 1800)));
+      const startTs = Math.floor(cycleTime / 1800) * 1800;
+      daily30MinUpdatesForCache.push({
+        date: dateStr,
+        interval_index: intervalIndex,
+        start_timestamp: startTs,
+        channel_max_airtime: chanJson,
+        ble_max_unique: bleMax,
+        classic_max: classicMax,
+        battery_mv: batMv
+      });
     }
 
     // Process scan surveys
-    if (Array.isArray(cycle.scan_survey)) {
+    if (Array.isArray(cycle.scan_survey) && cycle.scan_survey.length > 0) {
+      latestScanTimestamp = cycleTime;
       for (const item of cycle.scan_survey) {
         surveysToInsert.push({
           station_id: station.station_id,
@@ -213,9 +276,29 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
     firmware_version: latestFw
   });
 
-  // 4. Invalidate overview caches so fresh data is visible immediately
-  invalidateMemoryCache(station.station_id);
-  await db.invalidateOverviewCache(station.station_id);
+  // 4. Incrementally patch overview cache (avoids full 10-table D1 rebuild on next UI poll!)
+  if (wasRenamed) {
+    invalidateMemoryCache(station.station_id);
+    await db.invalidateOverviewCache(station.station_id);
+  } else {
+    await patchOverviewCacheOnTelemetry(env, station.station_id, {
+      serverNow,
+      description: station.description,
+      firmware_version: latestFw,
+      board_type: latestBoard,
+      battery_mv: latestBattery,
+      measurements: measurementsToInsert,
+      surveys: surveysToInsert,
+      latestScanTimestamp: latestScanTimestamp ?? (surveysToInsert.length > 0 ? latestTimestamp : null),
+      latestScanDuration,
+      batteryRecords: batteryRecordsToInsert,
+      channelRecords: channelRecordsForCache,
+      latestChannelTimestamp,
+      bluetoothUpdates: bluetoothUpdatesForCache,
+      diagnosticsUpdates: diagnosticsUpdatesForCache,
+      daily30MinUpdates: daily30MinUpdatesForCache
+    });
+  }
 
   return new Response(
     JSON.stringify({

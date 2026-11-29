@@ -1,0 +1,27 @@
+name = "wifi-d1-monitor"
+main = "src/index.ts"
+compatibility_date = "2024-05-01"
+account_id = "545c9b44c3df46e24d2ae837aebfa7b6"
+workers_dev = true
+
+[vars]
+CF_ACCOUNT_ID = "545c9b44c3df46e24d2ae837aebfa7b6"
+D1_DATABASE_ID = "75f3f8a5-25d7-427f-a1a0-ea0be410e2f5"
+# Set PAUSED = "true" (here or in Cloudflare Dashboard) to pause daily collection without deleting the worker
+PAUSED = "false"
+
+# Shared D1 database where daily metrics are recorded into table `d1_usage_daily`
+[[d1_databases]]
+binding = "DB"
+database_name = "wifi-mon-db"
+database_id = "75f3f8a5-25d7-427f-a1a0-ea0be410e2f5"
+
+# Secrets (set once via `npx wrangler secret put CF_API_TOKEN`):
+#   CF_API_TOKEN   - Read-only Cloudflare API Token with "Account -> Account Analytics: Read"
+#   MONITOR_SECRET - Optional bearer token to protect POST /api/collect and POST /api/note
+
+# Cron triggers:
+#   55 23 * * *  -> End-of-day UTC snapshot of today's rows read/written
+#   10 0 * * *   -> Finalize yesterday's complete 24-hour UTC totals
+[triggers]
+crons = ["55 23 * * *", "10 0 * * *"]

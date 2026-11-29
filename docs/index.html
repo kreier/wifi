@@ -992,7 +992,7 @@
       <select id="stationSelect" onchange="switchStation(this.value)">
         <option value="">Loading stations...</option>
       </select>
-      <button onclick="refreshData()">↻ Refresh</button>
+      <button onclick="refreshData(true)">↻ Refresh</button>
       <button class="primary-btn" onclick="exportData('json')">Export JSON</button>
       <button class="flash-btn" onclick="openFlashModal()" title="Flash firmware to ESP32 via Web Serial">⚡ Flash Device</button>
       <button id="settingsBtn" onclick="openSettingsModal()" title="Fleet Settings &amp; Database Management">⚙️ Settings</button>
@@ -3708,10 +3708,51 @@
       }
     });
 
-    function refreshData() {
-      if (currentStationId) {
-        loadStationDetails(currentStationId);
+    let currentStationLastSeen = 0;
+    let loadedHistoryWindows = { latency: 24, channel: 24, bluetooth: 24 };
+
+    async function ensureExtendedHistory(type, hours) {
+      if (!currentStationId || !currentStationData) return;
+      if (hours <= (loadedHistoryWindows[type] || 24)) return;
+      try {
+        const res = await fetch(
+          API_BASE + "/api/station/" + encodeURIComponent(currentStationId) +
+          "/history?type=" + encodeURIComponent(type) + "&hours=" + hours
+        );
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (payload.station_id && payload.station_id !== currentStationId) return;
+        if (type === "latency" && Array.isArray(payload.recent_history)) {
+          currentStationData.recent_history = payload.recent_history;
+          loadedHistoryWindows.latency = hours;
+        } else if (type === "channel" && Array.isArray(payload.channel_utilization)) {
+          currentStationData.channel_utilization = payload.channel_utilization;
+          loadedHistoryWindows.channel = hours;
+        } else if (type === "bluetooth" && Array.isArray(payload.bluetooth_history)) {
+          currentStationData.bluetooth_history = payload.bluetooth_history;
+          loadedHistoryWindows.bluetooth = hours;
+        }
+      } catch (err) {
+        console.error("Failed to fetch extended " + type + " history:", err);
       }
+    }
+
+    async function refreshData(force) {
+      if (!currentStationId) return;
+      if (!force && document.hidden) return;
+      if (!force) {
+        try {
+          const res = await fetch(API_BASE + "/api/stations");
+          if (res.ok) {
+            const data = await res.json();
+            const match = (data.stations || []).find(function(s) { return s.station_id === currentStationId; });
+            if (match && match.last_seen && currentStationLastSeen > 0 && match.last_seen <= currentStationLastSeen) {
+              return; // No new telemetry cycle yet; skip /api/station/:id fetch
+            }
+          }
+        } catch {}
+      }
+      loadStationDetails(currentStationId, !!force);
     }
 
     function exportData(fmt) {
@@ -3831,11 +3872,15 @@
       '</div>';
     }
 
-    async function loadStationDetails(stationId) {
+    async function loadStationDetails(stationId, forceRefresh) {
       try {
-        const res = await fetch(API_BASE + "/api/station/" + encodeURIComponent(stationId) + "?t=" + Date.now());
+        const fetchUrl = API_BASE + "/api/station/" + encodeURIComponent(stationId);
+        const res = await fetch(fetchUrl, forceRefresh ? { cache: "no-cache" } : undefined);
         if (!res.ok) throw new Error("Station fetch failed");
         const data = await res.json();
+        currentStationLastSeen = (data.station && data.station.last_seen) ? data.station.last_seen : 0;
+        const baseWin = data.history_window_hours || 24;
+        loadedHistoryWindows = { latency: baseWin, channel: baseWin, bluetooth: baseWin };
 
         // 1. Update Header Banner
         const st = data.station;
@@ -4046,6 +4091,19 @@
         renderChannelUtilizationSection();
         updateBatteryUi(data);
         updateBluetoothUi(data);
+
+        // If the user already selected 48h or 7d before this refresh, lazily hydrate it
+        if (selectedLatencyTimeframe > loadedHistoryWindows.latency) {
+          ensureExtendedHistory("latency", selectedLatencyTimeframe).then(renderAllTrendCharts);
+        }
+        if (selectedChannelTimeframe > loadedHistoryWindows.channel) {
+          ensureExtendedHistory("channel", selectedChannelTimeframe).then(renderChannelUtilizationSection);
+        }
+        if (selectedBluetoothTimeframe > loadedHistoryWindows.bluetooth) {
+          ensureExtendedHistory("bluetooth", selectedBluetoothTimeframe).then(function() {
+            if (currentStationData) updateBluetoothUi(currentStationData);
+          });
+        }
 
       } catch (err) {
         console.error("Failed to load station details:", err);
@@ -4667,6 +4725,9 @@
         if (btn) btn.classList.toggle("active", h === hours);
       });
       renderChannelUtilizationSection();
+      if (hours > (loadedHistoryWindows.channel || 24)) {
+        ensureExtendedHistory("channel", hours).then(renderChannelUtilizationSection);
+      }
     }
 
     let selectedBluetoothTimeframe = 24; // 24, 48, or 168 (7d)
@@ -4683,6 +4744,11 @@
       if (currentStationData) {
         updateBluetoothUi(currentStationData);
       }
+      if (hours > (loadedHistoryWindows.bluetooth || 24)) {
+        ensureExtendedHistory("bluetooth", hours).then(function() {
+          if (currentStationData) updateBluetoothUi(currentStationData);
+        });
+      }
     }
 
     let selectedLatencyTimeframe = 24; // 24, 48, or 168 (7d)
@@ -4697,6 +4763,9 @@
         title.innerText = hours === 24 ? "24-Hour Network Latency Trends" : (hours === 48 ? "48-Hour Network Latency Trends" : "7-Day Network Latency Trends");
       }
       renderAllTrendCharts();
+      if (hours > (loadedHistoryWindows.latency || 24)) {
+        ensureExtendedHistory("latency", hours).then(renderAllTrendCharts);
+      }
     }
 
     let currentHeatmapPalette = localStorage.getItem("wifi_heatmap_palette") || localStorage.getItem("t18_heatmap_palette") || "spectrum";
@@ -6602,7 +6671,12 @@
     // Initialize
     initTheme();
     loadStations();
-    setInterval(refreshData, 60000); // 1-minute auto refresh
+    setInterval(function() { refreshData(false); }, 60000); // Smart 1-minute check (skips hidden tab & unchanged last_seen)
+    document.addEventListener("visibilitychange", function() {
+      if (!document.hidden && currentStationId) {
+        refreshData(false);
+      }
+    });
 
     // Auto-open Web Flasher dialog if requested via ?flash=1 or URL route /flash
     const urlParams = new URLSearchParams(window.location.search);

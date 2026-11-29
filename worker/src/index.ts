@@ -1,7 +1,7 @@
 import { Env } from "./types";
 import { handleRegister } from "./register";
 import { handleTelemetry } from "./telemetry";
-import { handleApiStations, handleApiStationDetail, handleApiExport } from "./api";
+import { handleApiStations, handleApiStationDetail, handleApiStationHistory, handleApiExport } from "./api";
 import { handleOta, handleSetStationTargetVersion, handleFirmwareDownload } from "./ota";
 import { handleScheduledMaintenance } from "./cron";
 import { renderDashboardHtml } from "./frontend";
@@ -390,6 +390,12 @@ export default {
       // 3. Public Read-only APIs
       if (path === "/api/stations" && request.method === "GET") {
         return await handleApiStations(request, env);
+      }
+
+      if (path.startsWith("/api/station/") && path.endsWith("/history") && request.method === "GET") {
+        const parts = path.split("/");
+        const stationId = decodeURIComponent(parts[3]);
+        return await handleApiStationHistory(stationId, request, env);
       }
 
       if (path.startsWith("/api/station/") && request.method === "GET") {
