@@ -325,8 +325,12 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
       }
 
       const count = await db.deleteOutlierItems(items);
-      const affectedStation = items[0]?.station_id;
-      invalidateMemoryCache(affectedStation);
+      const affectedStations = new Set(items.map((i: any) => i.station_id).filter(Boolean));
+      if (affectedStations.size === 1) {
+        invalidateMemoryCache(Array.from(affectedStations)[0] as string);
+      } else {
+        invalidateMemoryCache();
+      }
 
       return jsonResponse({
         success: true,

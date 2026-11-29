@@ -180,7 +180,7 @@ private:
         html += "<option value='2'" + String(config.hw.board_type == BOARD_DEVKIT ? " selected" : "") + ">ESP32 DevKit V1 (LED: GPIO 2, No Battery)</option>";
         html += "<option value='4'" + String(config.hw.board_type == BOARD_C3_SUPERMINI ? " selected" : "") + ">ESP32-C3 Super Mini (LED: GPIO 8, No Battery)</option>";
         html += "<option value='5'" + String(config.hw.board_type == BOARD_ESP32S3 ? " selected" : "") + ">ESP32-S3 DevKit (LED: GPIO 2, No Battery)</option>";
-        html += "<option value='6'" + String(config.hw.board_type == BOARD_ESP32C5 ? " selected" : "") + ">ESP32-C5 Dual-Band (Wi-Fi 6 / 2.4 & 5 GHz, LED: GPIO 8)</option>";
+        html += "<option value='6'" + String(config.hw.board_type == BOARD_ESP32C5 ? " selected" : "") + ">ESP32-C5 Dual-Band (Wi-Fi 6 / 2.4 &amp; 5 GHz, LED: GPIO 8)</option>";
         html += "<option value='3'" + String(config.hw.board_type == BOARD_CUSTOM ? " selected" : "") + ">Custom Board (Manual Configuration)</option>";
         html += F("</select></div>");
 

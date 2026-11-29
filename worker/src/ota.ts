@@ -77,12 +77,12 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
       targetVersion = env.CANARY_VERSION.trim();
       track = "canary";
     } else {
-      targetVersion = env.STABLE_VERSION || "1.1.10";
+      targetVersion = env.STABLE_VERSION || "1.1.11";
       track = "stable";
     }
   } else {
     // Non-canary station: always follow stable production release
-    targetVersion = env.STABLE_VERSION || "1.1.10";
+    targetVersion = env.STABLE_VERSION || "1.1.11";
     track = "stable";
   }
 
@@ -102,6 +102,7 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
     );
   }
 
+  // Check if already running the target version (for explicit station target_version)
   if (currentVersion === targetVersion) {
     return new Response(
       JSON.stringify({
@@ -112,20 +113,6 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
         track,
         is_canary: isCanary,
         message: "Firmware is already up to date"
-      }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
-  }
-
-  // Check if already running the target version (for explicit station target_version)
-  if (currentVersion === targetVersion) {
-    return new Response(
-      JSON.stringify({
-        update_available: false,
-        version: currentVersion,
-        target_version: targetVersion,
-        track,
-        message: `Station is up-to-date running ${currentVersion}`
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
     );
@@ -171,7 +158,7 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
 
 // Handles binary delivery with Cloudflare R2 as primary and GitHub Releases / Pages as backup
 export async function handleFirmwareDownload(filename: string, request: Request, env: Env): Promise<Response> {
-  const stableTag = `v${env.STABLE_VERSION || "1.1.10"}`;
+  const stableTag = `v${env.STABLE_VERSION || "1.1.11"}`;
 
   // 1. Try Cloudflare R2 Storage (Zero egress fees, high speed)
   if (env.OTA_BUCKET) {
@@ -197,7 +184,7 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     }
   }
 
-  // 2. Resolve target tag and canonical GitHub release asset name (supports canary suffixes e.g. v1.1.10-canary.1)
+  // 2. Resolve target tag and canonical GitHub release asset name (supports canary suffixes e.g. v1.1.11-canary.1)
   const match = filename.match(/v(\d+\.\d+\.\d+(?:-[a-zA-Z0-9\.]+)?)/);
   const tag = match ? `v${match[1]}` : stableTag;
 
@@ -281,12 +268,16 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     pagesFilename = "partitions-c3.bin";
   } else if (/^partitions-esp32s3(-v\d.*)?\.bin$/.test(filename) || /^partitions-s3(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "partitions-s3.bin";
+  } else if (/^partitions-esp32c5(-v\d.*)?\.bin$/.test(filename) || /^partitions-c5(-v\d.*)?\.bin$/.test(filename)) {
+    pagesFilename = "partitions-c5.bin";
   } else if (/^bootloader-esp32(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "bootloader.bin";
   } else if (/^bootloader-esp32c3(-v\d.*)?\.bin$/.test(filename) || /^bootloader-c3(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "bootloader-c3.bin";
   } else if (/^bootloader-esp32s3(-v\d.*)?\.bin$/.test(filename) || /^bootloader-s3(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "bootloader-s3.bin";
+  } else if (/^bootloader-esp32c5(-v\d.*)?\.bin$/.test(filename) || /^bootloader-c5(-v\d.*)?\.bin$/.test(filename)) {
+    pagesFilename = "bootloader-c5.bin";
   }
 
   const pagesUrl = `https://kreier.github.io/wifi/firmware/${pagesFilename}`;

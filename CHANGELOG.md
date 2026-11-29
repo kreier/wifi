@@ -15,6 +15,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.11] - 2026-11-29
+
+### Added & Enhanced (Web Dashboard & Historical Heatmaps)
+- **Historical Heatmaps Expanded by Default with 7d / 14d / 28d Timeframes (`frontend.ts`, `api.ts`)**:
+  - Historical Heatmaps drawer (`#weeklyHeatmapDrawer`) is now expanded (`display: block`) on initial page load instead of collapsed.
+  - Added interactive **7d / 14d / 28d** timeframe selector alongside the **Max (Peak) / Average** aggregation mode toggle, both persisted in `localStorage` (`wifi_weekly_heatmap_days` and `wifi_weekly_heatmap_mode`).
+  - Expanded backend `/api/station/:id` `daily_30min_summaries` query window from 7 days to **28 days**, enabling 14-day and 28-day Wi-Fi and Bluetooth matrices without inflating raw payload sizes.
+  - Expanded `recent_history` query limit from 1000 to **2500** rows (full 7-day coverage across monitored SSIDs) and added `all_discovered_aps` to the station overview API payload.
+  - Fixed `daily_30min_summaries` Average mode calculations to average across all 13 channels (rather than only the peak channel), populate Bluetooth `sumUnique` in both `latest_bluetooth` and summary fallbacks, ignore unmeasured `[0,...,0]` cron placeholder rows, and align UTC `start_timestamp` accurately to local day boundaries.
+  - Updated Web Flasher instructions to list **ESP32-S3** and **ESP32-C5** board profiles alongside ESP32 and ESP32-C3.
+
+### Fixed & Enhanced (Backend, Admin, OTA & Firmware Parity)
+- **Multi-Station Outlier Cache Invalidation (`admin.ts`)**:
+  - Fixed outlier deletion cache invalidation to clear the full isolate cache when deleted outlier items span multiple stations instead of only invalidating the first item's station.
+- **OTA Cleanup & ESP32-C5 Static Mirror Fallback (`ota.ts`)**:
+  - Removed duplicate `currentVersion === targetVersion` check in OTA update evaluation.
+  - Added `partitions-c5.bin` and `bootloader-c5.bin` filename mappings to the GitHub Pages static fallback proxy.
+- **Captive Portal & Build Configuration Polish (`captive_portal.h`, `platformio.ini`, `wifi.ino`)**:
+  - Fixed HTML entity escaping (`&amp;`) for the ESP32-C5 dual-band board option in the captive portal setup page and updated PlatformIO / Arduino IDE header comments to include ESP32-S3 and ESP32-C5 targets.
+
+---
+
 ## [1.1.10] - 2026-11-22
 
 ### Fixed & Enhanced (OTA Distribution & Zero-Redirect Streaming Proxy)

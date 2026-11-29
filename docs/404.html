@@ -985,7 +985,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.1.10</span>
+        <span class="brand-tag">v1.1.11</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1248,23 +1248,28 @@
         </div>
       </div>
 
-      <!-- 7-Day Historical Heatmaps Drawer -->
+      <!-- Historical Heatmaps Drawer (7d / 14d / 28d) -->
       <div style="margin-top: 0.85rem; border-top: 1px solid var(--card-border); padding-top: 0.85rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleWeeklyHeatmap()">
+        <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none; flex-wrap: wrap; gap: 0.5rem;" onclick="toggleWeeklyHeatmap()">
           <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-            <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">7-Day Historical Heatmaps (Wi-Fi Bands &amp; Bluetooth)</span>
-            <span style="font-size: 0.72rem; color: var(--text-muted);">(Last 7 Days &times; 48 Timeslots from 0:00 to 24:00 &bull; Wi-Fi Bands &amp; Bluetooth)</span>
+            <span id="weeklyHeatmapMainTitle" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">7-Day Historical Heatmaps (Wi-Fi Bands &amp; Bluetooth)</span>
+            <span id="weeklyHeatmapMainSub" style="font-size: 0.72rem; color: var(--text-muted);">(Last 7 Days &times; 48 Timeslots from 0:00 to 24:00 &bull; Wi-Fi Bands &amp; Bluetooth)</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" onclick="event.stopPropagation()">
+              <button id="btnWeeklyDays7" class="timeframe-btn active" onclick="setWeeklyHeatmapDays(7)">7d</button>
+              <button id="btnWeeklyDays14" class="timeframe-btn" onclick="setWeeklyHeatmapDays(14)">14d</button>
+              <button id="btnWeeklyDays28" class="timeframe-btn" onclick="setWeeklyHeatmapDays(28)">28d</button>
+            </div>
             <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" onclick="event.stopPropagation()">
               <button id="btnWeeklyModeMax" class="timeframe-btn active" onclick="setWeeklyHeatmapMode('max')">Max (Peak)</button>
               <button id="btnWeeklyModeAvg" class="timeframe-btn" onclick="setWeeklyHeatmapMode('avg')">Average</button>
             </div>
-            <span id="weeklyHeatmapExpandIcon" style="font-size: 0.8rem; color: var(--text-muted);">▶</span>
+            <span id="weeklyHeatmapExpandIcon" style="font-size: 0.8rem; color: var(--text-muted);">▼</span>
           </div>
         </div>
-        <div id="weeklyHeatmapDrawer" style="display: none; margin-top: 0.85rem; overflow-x: auto; overflow-y: hidden;">
-          <!-- 1. All 2.4 GHz Wi-Fi Bands 7-Day Matrix -->
+        <div id="weeklyHeatmapDrawer" style="display: block; margin-top: 0.85rem; overflow-x: auto; overflow-y: hidden;">
+          <!-- 1. All 2.4 GHz Wi-Fi Bands Historical Matrix -->
           <div style="margin-bottom: 1.25rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem; flex-wrap:wrap; gap:0.4rem;">
               <span id="weeklyWifiTitle" style="font-size:0.78rem; font-weight:700; color:var(--text-main); text-transform:uppercase; letter-spacing:0.5px;">All 2.4 GHz Wi-Fi Bands (Peak Airtime %)</span>
@@ -1274,7 +1279,7 @@
             <div id="weeklyWifiHeatmapContainer" style="min-width: 760px; padding: 4px 12px 10px 4px;"></div>
           </div>
 
-          <!-- 2. Bluetooth 7-Day Matrix -->
+          <!-- 2. Bluetooth Historical Matrix -->
           <div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem; flex-wrap:wrap; gap:0.4rem;">
               <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
@@ -1580,7 +1585,7 @@
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.1.10 Stable</span>
+          <span class="fw-badge">v1.1.11 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -1932,7 +1937,7 @@
               </li>
               <li class="flash-step-item">
                 <span class="flash-step-num">3</span>
-                <div><strong>Select Board Profile:</strong> Choose your hardware profile (<strong>LILYGO T18</strong>, <strong>LILYGO T8</strong>, <strong>ESP32 DevKit V1</strong>, <strong>ESP32-C3 Super Mini</strong>, or <strong>Custom</strong>) to configure status LED and battery ADC pins.</div>
+                <div><strong>Select Board Profile:</strong> Choose your hardware profile (<strong>LILYGO T18</strong>, <strong>LILYGO T8</strong>, <strong>ESP32 DevKit V1</strong>, <strong>ESP32-C3 Super Mini</strong>, <strong>ESP32-S3</strong>, <strong>ESP32-C5</strong>, or <strong>Custom</strong>) to configure status LED and battery ADC pins.</div>
               </li>
               <li class="flash-step-item">
                 <span class="flash-step-num">4</span>
@@ -2296,7 +2301,7 @@
 
         <div class="admin-input-group">
           <label for="editStationTargetInput">Pinned OTA Target Version <span style="font-size:0.75rem; color:var(--text-muted); font-weight:normal;">(Optional)</span></label>
-          <input type="text" id="editStationTargetInput" placeholder="Leave blank for channel default, or enter e.g. 1.1.10" />
+          <input type="text" id="editStationTargetInput" placeholder="Leave blank for channel default, or enter e.g. 1.1.11" />
           <div style="font-size: 0.725rem; color: var(--text-muted); margin-top: 0.25rem;">
             Force node to a specific release tag. Leave empty to automatically follow Stable or Canary.
           </div>
@@ -2323,7 +2328,7 @@
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.10)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.11)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -4809,20 +4814,30 @@
     }
 
     let currentWeeklyHeatmapMode = localStorage.getItem("wifi_weekly_heatmap_mode") || "max";
+    let currentWeeklyHeatmapDays = parseInt(localStorage.getItem("wifi_weekly_heatmap_days") || "7", 10);
+    if (![7, 14, 28].includes(currentWeeklyHeatmapDays)) currentWeeklyHeatmapDays = 7;
 
-    function setWeeklyHeatmapMode(mode) {
-      currentWeeklyHeatmapMode = mode;
-      localStorage.setItem("wifi_weekly_heatmap_mode", mode);
-      const btnMax = document.getElementById("btnWeeklyModeMax");
-      const btnAvg = document.getElementById("btnWeeklyModeAvg");
-      if (btnMax) btnMax.className = (mode === "max") ? "timeframe-btn active" : "timeframe-btn";
-      if (btnAvg) btnAvg.className = (mode === "avg") ? "timeframe-btn active" : "timeframe-btn";
+    function ensureWeeklyDrawerExpanded() {
       const drawer = document.getElementById("weeklyHeatmapDrawer");
       const icon = document.getElementById("weeklyHeatmapExpandIcon");
       if (drawer && drawer.style.display === "none") {
         drawer.style.display = "block";
         if (icon) icon.innerText = "▼";
       }
+    }
+
+    function setWeeklyHeatmapMode(mode) {
+      currentWeeklyHeatmapMode = (mode === "avg") ? "avg" : "max";
+      localStorage.setItem("wifi_weekly_heatmap_mode", currentWeeklyHeatmapMode);
+      ensureWeeklyDrawerExpanded();
+      renderWeeklyHeatmaps();
+    }
+
+    function setWeeklyHeatmapDays(days) {
+      const d = parseInt(days, 10);
+      currentWeeklyHeatmapDays = [7, 14, 28].includes(d) ? d : 7;
+      localStorage.setItem("wifi_weekly_heatmap_days", String(currentWeeklyHeatmapDays));
+      ensureWeeklyDrawerExpanded();
       renderWeeklyHeatmaps();
     }
 
@@ -5464,22 +5479,59 @@
       wifiContainer.innerHTML = "";
       btContainer.innerHTML = "";
 
-      const rawUtil = (currentStationData.channel_utilization || []).filter(u => 
+      const numDays = [7, 14, 28].includes(currentWeeklyHeatmapDays) ? currentWeeklyHeatmapDays : 7;
+
+      // Sync header buttons & labels
+      [7, 14, 28].forEach(dVal => {
+        const b = document.getElementById("btnWeeklyDays" + dVal);
+        if (b) b.className = (numDays === dVal) ? "timeframe-btn active" : "timeframe-btn";
+      });
+      const btnMax = document.getElementById("btnWeeklyModeMax");
+      const btnAvg = document.getElementById("btnWeeklyModeAvg");
+      if (btnMax) btnMax.className = (currentWeeklyHeatmapMode === "max") ? "timeframe-btn active" : "timeframe-btn";
+      if (btnAvg) btnAvg.className = (currentWeeklyHeatmapMode === "avg") ? "timeframe-btn active" : "timeframe-btn";
+
+      const mainTitleEl = document.getElementById("weeklyHeatmapMainTitle");
+      const mainSubEl = document.getElementById("weeklyHeatmapMainSub");
+      if (mainTitleEl) mainTitleEl.innerText = numDays + "-Day Historical Heatmaps (Wi-Fi Bands & Bluetooth)";
+      if (mainSubEl) mainSubEl.innerText = "(Last " + numDays + " Days × 48 Timeslots from 0:00 to 24:00 • Wi-Fi Bands & Bluetooth)";
+
+      const wifiTitleEl = document.getElementById("weeklyWifiTitle");
+      const wifiSubEl = document.getElementById("weeklyWifiSub");
+      if (wifiTitleEl) {
+        wifiTitleEl.innerText = (currentWeeklyHeatmapMode === "avg")
+          ? "All 2.4 GHz Wi-Fi Bands (Average Airtime %)"
+          : "All 2.4 GHz Wi-Fi Bands (Peak Airtime %)";
+      }
+      if (wifiSubEl) {
+        wifiSubEl.innerText = (currentWeeklyHeatmapMode === "avg")
+          ? (numDays + "-Day average channel airtime per 30-min window")
+          : (numDays + "-Day peak channel airtime per 30-min window");
+      }
+
+      const btTitleEl = document.getElementById("weeklyBtTitle");
+      if (btTitleEl) {
+        btTitleEl.innerText = (currentWeeklyHeatmapMode === "avg")
+          ? "Bluetooth Device Activity (Average Unique BLE & Classic Devices)"
+          : "Bluetooth Device Activity (Peak Unique BLE & Classic Devices)";
+      }
+
+      const rawUtil = (currentStationData.channel_utilization || []).filter(u =>
         !(u.airtime_pct === 0 && (u.data_frames || 0) === 0 && (u.mgmt_frames || 0) === 0 && (u.ctrl_frames || 0) === 0 && !u.scan_duration_ms)
       );
       const rawBt = currentStationData.bluetooth_history || [];
       const daily30 = currentStationData.daily_30min_summaries || [];
 
-      // Generate 7 days chronologically: 6 days ago -> Today
+      // Generate numDays chronologically: (numDays - 1) days ago -> Today
       const days = [];
       const now = new Date();
-      for (let i = 6; i >= 0; i--) {
+      for (let i = numDays - 1; i >= 0; i--) {
         const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i, 0, 0, 0, 0);
         const dayLabel = (i === 0) ? "Today" : d.toLocaleDateString([], { weekday: 'short' });
         const dateStr = d.toLocaleDateString([], { month: 'numeric', day: 'numeric' });
         const ymd = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, '0') + "-" + String(d.getDate()).padStart(2, '0');
         days.push({
-          index: 6 - i,
+          index: (numDays - 1) - i,
           dayLabel: dayLabel + " " + dateStr,
           shortName: dayLabel,
           ymd: ymd,
@@ -5488,8 +5540,8 @@
         });
       }
 
-      // Matrix: 7 rows x 48 slots
-      const wifiMatrix = Array.from({ length: 7 }, () => 
+      // Matrix: numDays rows x 48 slots
+      const wifiMatrix = Array.from({ length: numDays }, () => 
         Array.from({ length: 48 }, () => ({
           count: 0,
           peakAirtime: 0,
@@ -5503,7 +5555,7 @@
         }))
       );
 
-      const btMatrix = Array.from({ length: 7 }, () => 
+      const btMatrix = Array.from({ length: numDays }, () => 
         Array.from({ length: 48 }, () => ({
           count: 0,
           maxUnique: 0,
@@ -5518,7 +5570,7 @@
       // Populate Wi-Fi from channel_utilization
       rawUtil.forEach(u => {
         if (!u.timestamp) return;
-        for (let dIdx = 0; dIdx < 7; dIdx++) {
+        for (let dIdx = 0; dIdx < numDays; dIdx++) {
           const d = days[dIdx];
           if (u.timestamp >= d.startTs && u.timestamp < d.endTs) {
             const secInDay = u.timestamp - d.startTs;
@@ -5544,7 +5596,7 @@
       // Populate Bluetooth from bluetooth_history
       rawBt.forEach(b => {
         if (!b.timestamp) return;
-        for (let dIdx = 0; dIdx < 7; dIdx++) {
+        for (let dIdx = 0; dIdx < numDays; dIdx++) {
           const d = days[dIdx];
           if (b.timestamp >= d.startTs && b.timestamp < d.endTs) {
             const secInDay = b.timestamp - d.startTs;
@@ -5568,15 +5620,17 @@
       // Fill in latest_bluetooth for today
       if (currentStationData.latest_bluetooth && currentStationData.latest_bluetooth.timestamp) {
         const lb = currentStationData.latest_bluetooth;
-        const today = days[6];
+        const today = days[numDays - 1];
         if (lb.timestamp >= today.startTs && lb.timestamp < today.endTs) {
           const slotIdx = Math.min(47, Math.max(0, Math.floor((lb.timestamp - today.startTs) / 1800)));
-          const cell = btMatrix[6][slotIdx];
+          const cell = btMatrix[numDays - 1][slotIdx];
           if (cell.count === 0) {
             cell.count = 1;
             const uq = lb.ble_unique_devices || 0;
             const classic = lb.classic_total || 0;
-            cell.maxUnique = uq + classic;
+            const total = uq + classic;
+            cell.maxUnique = total;
+            cell.sumUnique = total;
             cell.classicTotal = classic;
             cell.totalMacs = lb.ble_total_macs || 0;
             cell.randomMacs = lb.ble_random_macs || 0;
@@ -5585,15 +5639,17 @@
         }
       }
 
-      // Fill from daily_30min_summaries
+      // Fill from daily_30min_summaries (covers days 8..28 and any gaps in raw data)
       daily30.forEach(s => {
-        for (let dIdx = 0; dIdx < 7; dIdx++) {
+        const startTs = Number(s.start_timestamp) || 0;
+        for (let dIdx = 0; dIdx < numDays; dIdx++) {
           const d = days[dIdx];
-          const isDateMatch = (s.date === d.ymd);
-          const isTsMatch = (s.start_timestamp && s.start_timestamp >= d.startTs && s.start_timestamp < d.endTs);
-          if (isDateMatch || isTsMatch) {
-            const slotIdx = (s.start_timestamp && s.start_timestamp >= d.startTs && s.start_timestamp < d.endTs)
-              ? Math.min(47, Math.max(0, Math.floor((s.start_timestamp - d.startTs) / 1800)))
+          const isMatch = startTs > 0
+            ? (startTs >= d.startTs && startTs < d.endTs)
+            : (s.date === d.ymd);
+          if (isMatch) {
+            const slotIdx = startTs > 0
+              ? Math.min(47, Math.max(0, Math.floor((startTs - d.startTs) / 1800)))
               : (s.interval_index >= 0 && s.interval_index < 48 ? s.interval_index : -1);
             if (slotIdx >= 0) {
               const wCell = wifiMatrix[dIdx][slotIdx];
@@ -5603,24 +5659,31 @@
                   if (Array.isArray(arr) && arr.length > 0) {
                     let maxA = 0;
                     let maxCh = 1;
+                    let sumA = 0;
                     arr.forEach((val, idx) => {
                       const num = Number(val) || 0;
+                      sumA += num;
+                      if (num > 0) wCell.activeChannels.add(idx + 1);
                       if (num > maxA) {
                         maxA = num;
                         maxCh = idx + 1;
                       }
                     });
-                    wCell.count = 1;
-                    wCell.peakAirtime = maxA;
-                    wCell.peakChannel = maxCh;
-                    wCell.sumAirtime = maxA;
+                    if (maxA > 0) {
+                      wCell.count = arr.length;
+                      wCell.peakAirtime = maxA;
+                      wCell.peakChannel = maxCh;
+                      wCell.sumAirtime = sumA;
+                    }
                   }
                 } catch(e) {}
               }
               const bCell = btMatrix[dIdx][slotIdx];
               if (bCell.count === 0 && (s.ble_max_unique || s.classic_max)) {
+                const total = (s.ble_max_unique || 0) + (s.classic_max || 0);
                 bCell.count = 1;
-                bCell.maxUnique = (s.ble_max_unique || 0) + (s.classic_max || 0);
+                bCell.maxUnique = total;
+                bCell.sumUnique = total;
                 bCell.classicTotal = s.classic_max || 0;
               }
             }
@@ -5658,35 +5721,10 @@
       }
 
       // --- 1. Wi-Fi Spectrum Heatmap ---
-      const btnMax = document.getElementById("btnWeeklyModeMax");
-      const btnAvg = document.getElementById("btnWeeklyModeAvg");
-      if (btnMax) btnMax.className = (currentWeeklyHeatmapMode === "max") ? "timeframe-btn active" : "timeframe-btn";
-      if (btnAvg) btnAvg.className = (currentWeeklyHeatmapMode === "avg") ? "timeframe-btn active" : "timeframe-btn";
-
-      const wifiTitleEl = document.getElementById("weeklyWifiTitle");
-      const wifiSubEl = document.getElementById("weeklyWifiSub");
-      if (wifiTitleEl) {
-        wifiTitleEl.innerText = (currentWeeklyHeatmapMode === "avg")
-          ? "All 2.4 GHz Wi-Fi Bands (Average Airtime %)"
-          : "All 2.4 GHz Wi-Fi Bands (Peak Airtime %)";
-      }
-      if (wifiSubEl) {
-        wifiSubEl.innerText = (currentWeeklyHeatmapMode === "avg")
-          ? "7-Day average channel airtime per 30-min window"
-          : "7-Day peak channel airtime per 30-min window";
-      }
-
-      const btTitleEl = document.getElementById("weeklyBtTitle");
-      if (btTitleEl) {
-        btTitleEl.innerText = (currentWeeklyHeatmapMode === "avg")
-          ? "Bluetooth Device Activity (Average Unique BLE & Classic Devices)"
-          : "Bluetooth Device Activity (Peak Unique BLE & Classic Devices)";
-      }
-
       wifiContainer.appendChild(createTimeHeaderRow());
       const wifiHover = document.getElementById("weeklyWifiHoverInfo");
 
-      for (let dIdx = 0; dIdx < 7; dIdx++) {
+      for (let dIdx = 0; dIdx < numDays; dIdx++) {
         const d = days[dIdx];
         const row = document.createElement("div");
         row.className = "heatmap-row";
@@ -5695,8 +5733,8 @@
         label.className = "heatmap-row-label";
         label.style.width = "78px";
         label.style.fontSize = "0.68rem";
-        label.style.fontWeight = (dIdx === 6) ? "700" : "500";
-        label.style.color = (dIdx === 6) ? "var(--primary)" : "var(--text-muted)";
+        label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
+        label.style.color = (dIdx === numDays - 1) ? "var(--primary)" : "var(--text-muted)";
         label.innerText = d.dayLabel;
         row.appendChild(label);
 
@@ -5755,32 +5793,32 @@
       }
 
       // --- 2. Bluetooth Activity Heatmap ---
-      let max7dBle = 0;
-      for (let dIdx = 0; dIdx < 7; dIdx++) {
+      let maxPeriodBle = 0;
+      for (let dIdx = 0; dIdx < numDays; dIdx++) {
         for (let slot = 0; slot < 48; slot++) {
           const cell = btMatrix[dIdx][slot];
           if (cell && cell.count > 0) {
             const val = (currentWeeklyHeatmapMode === "avg") ? Math.round(cell.sumUnique / cell.count) : cell.maxUnique;
-            if (val > max7dBle) {
-              max7dBle = val;
+            if (val > maxPeriodBle) {
+              maxPeriodBle = val;
             }
           }
         }
       }
-      const dynamicBleMax7d = Math.max(10, Math.ceil(max7dBle / 5) * 5);
+      const dynamicBleMaxPeriod = Math.max(10, Math.ceil(maxPeriodBle / 5) * 5);
 
       const btBadge = document.getElementById("weeklyBtLegendBadge");
       if (btBadge) {
         const modeLabel = (currentWeeklyHeatmapMode === "avg") ? "Peak Avg " : "Peak ";
-        btBadge.innerHTML = '<span style="color:#38bdf8; font-weight:600;">(Dynamic Scale: ' + modeLabel + max7dBle + ' &bull; Scale 0–' + dynamicBleMax7d + ' devices)</span>';
+        btBadge.innerHTML = '<span style="color:#38bdf8; font-weight:600;">(Dynamic ' + numDays + '-Day Scale: ' + modeLabel + maxPeriodBle + ' &bull; Scale 0–' + dynamicBleMaxPeriod + ' devices)</span>';
       }
       const btLegendWrap = document.getElementById("weeklyBtLegendWrap");
       if (btLegendWrap) {
         const pal = (HEATMAP_PALETTES[currentHeatmapPalette] || HEATMAP_PALETTES.spectrum).ble;
-        const t1 = Math.max(1, Math.round(dynamicBleMax7d * 0.15));
-        const t2 = Math.max(t1 + 1, Math.round(dynamicBleMax7d * 0.35));
-        const t3 = Math.max(t2 + 1, Math.round(dynamicBleMax7d * 0.60));
-        const t4 = Math.max(t3 + 1, Math.round(dynamicBleMax7d * 0.85));
+        const t1 = Math.max(1, Math.round(dynamicBleMaxPeriod * 0.15));
+        const t2 = Math.max(t1 + 1, Math.round(dynamicBleMaxPeriod * 0.35));
+        const t3 = Math.max(t2 + 1, Math.round(dynamicBleMaxPeriod * 0.60));
+        const t4 = Math.max(t3 + 1, Math.round(dynamicBleMaxPeriod * 0.85));
         btLegendWrap.innerHTML =
           '<span style="color:var(--text-muted); margin-right:2px;">Scale:</span>' +
           '<span style="display:inline-block; width:12px; height:10px; background:' + pal[0] + '; border-radius:2px;" title="0 devices"></span>' +
@@ -5789,14 +5827,14 @@
           '<span style="display:inline-block; width:12px; height:10px; background:' + pal[2] + '; border-radius:2px;" title="' + (t1+1) + ' – ' + t2 + ' devices"></span>' +
           '<span style="display:inline-block; width:12px; height:10px; background:' + pal[3] + '; border-radius:2px;" title="' + (t2+1) + ' – ' + t3 + ' devices"></span>' +
           '<span style="display:inline-block; width:12px; height:10px; background:' + pal[4] + '; border-radius:2px;" title="' + (t3+1) + ' – ' + t4 + ' devices"></span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[5] + '; border-radius:2px;" title="≥ ' + (t4+1) + ' devices (Peak ' + max7dBle + ')"></span>' +
+          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[5] + '; border-radius:2px;" title="≥ ' + (t4+1) + ' devices (Peak ' + maxPeriodBle + ')"></span>' +
           '<span style="color:#38bdf8; font-weight:600; margin-left:2px;">≥' + (t4+1) + '</span>';
       }
 
       btContainer.appendChild(createTimeHeaderRow());
       const btHover = document.getElementById("weeklyBtHoverInfo");
 
-      for (let dIdx = 0; dIdx < 7; dIdx++) {
+      for (let dIdx = 0; dIdx < numDays; dIdx++) {
         const d = days[dIdx];
         const row = document.createElement("div");
         row.className = "heatmap-row";
@@ -5805,8 +5843,8 @@
         label.className = "heatmap-row-label";
         label.style.width = "78px";
         label.style.fontSize = "0.68rem";
-        label.style.fontWeight = (dIdx === 6) ? "700" : "500";
-        label.style.color = (dIdx === 6) ? "#38bdf8" : "var(--text-muted)";
+        label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
+        label.style.color = (dIdx === numDays - 1) ? "#38bdf8" : "var(--text-muted)";
         label.innerText = d.dayLabel;
         row.appendChild(label);
 
@@ -5828,7 +5866,7 @@
           const devVal = (currentWeeklyHeatmapMode === "avg") ? avgDev : cellData.maxUnique;
 
           if (cellData.count > 0 && devVal > 0) {
-            const color = getBleHeatmapColor(devVal, currentHeatmapPalette, dynamicBleMax7d);
+            const color = getBleHeatmapColor(devVal, currentHeatmapPalette, dynamicBleMaxPeriod);
             cell.style.background = color;
             if (currentWeeklyHeatmapMode === "avg") {
               cell.title = d.dayLabel + ' (' + timeRange + '): ' + avgDev + ' avg unique devices (' + cellData.maxUnique + ' peak, ' + cellData.classicTotal + ' Classic)';
