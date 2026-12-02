@@ -6,6 +6,13 @@
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include "app_state.h"
+#include "app_config.h"
+#include "config_crypto.h"
+
+struct TelemetryResponseFlags {
+    bool config_changed = false;
+    bool config_report_needed = false;
+};
 
 class ApiClient {
 public:
@@ -75,7 +82,13 @@ public:
         }
     }
 
-    static bool uploadTelemetry(const String &workerUrl, const String &deviceToken, const String &jsonPayload) {
+    static bool uploadTelemetry(const String &workerUrl, const String &deviceToken,
+                                const String &jsonPayload, TelemetryResponseFlags *outFlags = nullptr) {
+        if (outFlags) {
+            outFlags->config_changed = false;
+            outFlags->config_report_needed = false;
+        }
+
         if (WiFi.status() != WL_CONNECTED) {
             Serial.println(F("[API] Cannot upload telemetry: WiFi not connected"));
             return false;
@@ -106,12 +119,170 @@ public:
         Serial.printf("[API] Telemetry upload response code: %d\n", httpCode);
 
         bool success = (httpCode >= 200 && httpCode < 300);
+        String resp = http.getString();
         if (!success) {
-            String resp = http.getString();
             Serial.printf("[API] Upload error (HTTP %d): %s\n", httpCode, resp.c_str());
+        } else if (outFlags && resp.length() > 0) {
+            JsonDocument respDoc;
+            if (!deserializeJson(respDoc, resp)) {
+                outFlags->config_changed = respDoc["config_changed"] | false;
+                outFlags->config_report_needed = respDoc["config_report_needed"] | false;
+            }
         }
 
         http.end();
         return success;
+    }
+
+    static bool fetchPendingConfig(const String &workerUrl, const String &deviceToken,
+                                   AppConfig &config, AppConfigManager &configMgr,
+                                   int &outAppliedVersion) {
+        outAppliedVersion = 0;
+        if (WiFi.status() != WL_CONNECTED) return false;
+
+        String endpoint = workerUrl;
+        if (endpoint.endsWith("/")) endpoint.remove(endpoint.length() - 1);
+        endpoint += "/api/station/config";
+
+        Serial.println(F("[ConfigSync] Fetching encrypted station configuration from server..."));
+
+        WiFiClientSecure client;
+        client.setInsecure();
+
+        HTTPClient http;
+        http.setTimeout(12000);
+
+        if (!http.begin(client, endpoint)) {
+            Serial.println(F("[ConfigSync] Failed to begin HTTPS connection"));
+            return false;
+        }
+
+        http.addHeader("Authorization", "Bearer " + deviceToken);
+        int httpCode = http.GET();
+        if (httpCode != 200) {
+            Serial.printf("[ConfigSync] GET /api/station/config failed: HTTP %d\n", httpCode);
+            http.end();
+            return false;
+        }
+
+        String respBody = http.getString();
+        http.end();
+
+        JsonDocument respDoc;
+        if (deserializeJson(respDoc, respBody)) {
+            Serial.println(F("[ConfigSync] Failed to parse server config response"));
+            return false;
+        }
+
+        bool hasPending = respDoc["has_pending"] | false;
+        if (!hasPending) {
+            return false;
+        }
+
+        JsonObjectConst envObj = respDoc["encrypted_config"].as<JsonObjectConst>();
+        if (envObj.isNull()) {
+            Serial.println(F("[ConfigSync] Missing encrypted_config object"));
+            return false;
+        }
+
+        String plaintext;
+        if (!ConfigCrypto::decryptJson(envObj, deviceToken, plaintext)) {
+            Serial.println(F("[ConfigSync] AES-256-GCM decryption/authentication FAILED!"));
+            return false;
+        }
+
+        JsonDocument cfgDoc;
+        if (deserializeJson(cfgDoc, plaintext)) {
+            Serial.println(F("[ConfigSync] Failed to parse decrypted config JSON"));
+            return false;
+        }
+
+        const char *newStationId = cfgDoc["station_id"] | "";
+        if (strlen(newStationId) > 0) {
+            strlcpy(config.station_id, newStationId, sizeof(config.station_id));
+        }
+        if (cfgDoc["description"].is<const char *>()) {
+            strlcpy(config.station_desc, cfgDoc["description"] | "", sizeof(config.station_desc));
+        }
+
+        JsonArrayConst nets = cfgDoc["networks"].as<JsonArrayConst>();
+        if (!nets.isNull() && nets.size() > 0) {
+            uint8_t cnt = 0;
+            memset(config.networks, 0, sizeof(config.networks));
+            for (JsonObjectConst n : nets) {
+                if (cnt >= MAX_MONITORED_NETWORKS) break;
+                const char *ssid = n["ssid"] | "";
+                const char *pass = n["password"] | "";
+                if (strlen(ssid) > 0) {
+                    strlcpy(config.networks[cnt].ssid, ssid, sizeof(config.networks[cnt].ssid));
+                    strlcpy(config.networks[cnt].password, pass, sizeof(config.networks[cnt].password));
+                    cnt++;
+                }
+            }
+            if (cnt > 0) {
+                config.network_count = cnt;
+            }
+        }
+
+        configMgr.saveConfig(config);
+        outAppliedVersion = cfgDoc["config_version"] | (respDoc["config_version"] | 1);
+        Serial.printf("[ConfigSync] Applied encrypted remote config v%d (station='%s', networks=%u)\n",
+                      outAppliedVersion, config.station_id, (unsigned)config.network_count);
+        return true;
+    }
+
+    static bool reportStationConfig(const String &workerUrl, const String &deviceToken,
+                                    const AppConfig &config, const char *action, int configVersion = 0) {
+        if (WiFi.status() != WL_CONNECTED) return false;
+
+        JsonDocument plainDoc;
+        plainDoc["config_version"] = configVersion;
+        plainDoc["station_id"] = config.station_id;
+        plainDoc["description"] = config.station_desc;
+        JsonArray nets = plainDoc["networks"].to<JsonArray>();
+        for (uint8_t i = 0; i < config.network_count && i < MAX_MONITORED_NETWORKS; i++) {
+            if (strlen(config.networks[i].ssid) == 0) continue;
+            JsonObject no = nets.add<JsonObject>();
+            no["ssid"] = config.networks[i].ssid;
+            no["password"] = config.networks[i].password;
+        }
+
+        String plaintext;
+        serializeJson(plainDoc, plaintext);
+
+        JsonDocument reqDoc;
+        reqDoc["action"] = action;
+        reqDoc["config_version"] = configVersion;
+        JsonObject envObj = reqDoc["encrypted_config"].to<JsonObject>();
+        if (!ConfigCrypto::encryptJson(plaintext, deviceToken, envObj)) {
+            Serial.println(F("[ConfigSync] Failed to encrypt station config"));
+            return false;
+        }
+
+        String reqBody;
+        serializeJson(reqDoc, reqBody);
+
+        String endpoint = workerUrl;
+        if (endpoint.endsWith("/")) endpoint.remove(endpoint.length() - 1);
+        endpoint += "/api/station/config";
+
+        WiFiClientSecure client;
+        client.setInsecure();
+
+        HTTPClient http;
+        http.setTimeout(12000);
+        if (!http.begin(client, endpoint)) {
+            return false;
+        }
+
+        http.addHeader("Content-Type", "application/json");
+        http.addHeader("Authorization", "Bearer " + deviceToken);
+
+        int httpCode = http.POST(reqBody);
+        http.end();
+
+        bool ok = (httpCode >= 200 && httpCode < 300);
+        Serial.printf("[ConfigSync] Config %s response: HTTP %d\n", action, httpCode);
+        return ok;
     }
 };

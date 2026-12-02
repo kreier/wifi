@@ -51,7 +51,10 @@ export class Database {
       this.db.prepare("UPDATE daily_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_overview_cache SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_bluetooth_summary SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE station_latest_bluetooth SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
+      this.db.prepare("UPDATE station_latest_bluetooth SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_battery_history SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_network_diagnostics_history SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE daily_30min_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
     ];
     await this.db.batch(statements);
   }
@@ -1386,6 +1389,56 @@ export class Database {
       .bind(description, isCanary, targetVersion || null, stationId)
       .run();
     await this.invalidateOverviewCache(stationId);
+  }
+
+  async queuePendingStationConfig(
+    stationId: string,
+    configEncJson: string,
+    nextVersion: number
+  ): Promise<void> {
+    await this.db
+      .prepare(`
+        UPDATE stations SET
+          config_enc = ?,
+          pending_config_enc = ?,
+          config_version = ?
+        WHERE station_id = ?
+      `)
+      .bind(configEncJson, configEncJson, nextVersion, stationId)
+      .run();
+  }
+
+  async saveReportedStationConfig(
+    stationId: string,
+    configEncJson: string,
+    clearPendingIfVersion?: number
+  ): Promise<void> {
+    const now = Math.floor(Date.now() / 1000);
+    if (clearPendingIfVersion !== undefined) {
+      await this.db
+        .prepare(`
+          UPDATE stations SET
+            config_enc = ?,
+            config_synced_at = ?,
+            pending_config_enc = CASE
+              WHEN COALESCE(config_version, 0) <= ? THEN NULL
+              ELSE pending_config_enc
+            END
+          WHERE station_id = ?
+        `)
+        .bind(configEncJson, now, clearPendingIfVersion, stationId)
+        .run();
+    } else {
+      await this.db
+        .prepare(`
+          UPDATE stations SET
+            config_enc = ?,
+            config_synced_at = ?
+          WHERE station_id = ?
+        `)
+        .bind(configEncJson, now, stationId)
+        .run();
+    }
   }
 
   async deleteStation(stationId: string, purgeData: boolean = true): Promise<void> {

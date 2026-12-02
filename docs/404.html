@@ -985,7 +985,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.1.11</span>
+        <span class="brand-tag">v1.1.12</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1585,7 +1585,7 @@
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.1.11 Stable</span>
+          <span class="fw-badge">v1.1.12 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -2256,7 +2256,7 @@
 
   <!-- Edit Station Configuration Modal -->
   <div id="editStationModal" class="modal-backdrop" onclick="onEditStationBackdropClick(event)">
-    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 520px;">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 600px;">
       <div class="modal-header">
         <div class="modal-title">
           <span>⚙️ Configure Station</span>
@@ -2265,10 +2265,16 @@
         <button class="modal-close-btn" onclick="closeEditStationModal()" title="Close dialog">✕</button>
       </div>
 
-      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem;">
-        <div class="admin-input-group">
-          <label for="editStationDescInput">Station Description / Location</label>
-          <input type="text" id="editStationDescInput" placeholder="e.g. Office Desk, Lab 3, Rooftop Mast" />
+      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; max-height: 82vh; overflow-y: auto;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+          <div class="admin-input-group">
+            <label for="editStationNameInput">Station Name (ID)</label>
+            <input type="text" id="editStationNameInput" maxlength="63" placeholder="e.g. 9E1-9, C702" />
+          </div>
+          <div class="admin-input-group">
+            <label for="editStationDescInput">Location / Description</label>
+            <input type="text" id="editStationDescInput" maxlength="127" placeholder="e.g. Office Desk, Lab 3" />
+          </div>
         </div>
 
         <div style="background: var(--card-bg, rgba(255,255,255,0.03)); border: 1px solid var(--card-border); border-radius: 0.5rem; padding: 0.75rem 1rem; display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.8rem;">
@@ -2279,6 +2285,31 @@
           <div style="display: flex; justify-content: space-between;">
             <span style="color: var(--text-muted);">Board Architecture:</span>
             <span id="editStationBoardDisplay">--</span>
+          </div>
+        </div>
+
+        <div style="border: 1px solid var(--card-border); border-radius: 0.5rem; padding: 0.85rem; background: rgba(16,185,129,0.03); display: flex; flex-direction: column; gap: 0.65rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <div style="font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; gap: 0.4rem;">
+              <span>📶 Monitored Wi-Fi Networks</span>
+              <span style="font-size: 0.68rem; font-weight: 600; padding: 0.12rem 0.45rem; border-radius: 999px; background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid rgba(16,185,129,0.3);">🔒 AES-256-GCM</span>
+            </div>
+            <span id="editStationConfigStatus" style="font-size: 0.72rem; color: var(--text-muted);">Loading...</span>
+          </div>
+
+          <div style="font-size: 0.75rem; color: var(--text-muted); line-height: 1.4;">
+            Credentials are encrypted end-to-end using this station&apos;s device key. Changes are pulled by the node after its next telemetry upload.
+          </div>
+
+          <div id="editStationRemoteCfgWarning" style="display: none; padding: 0.5rem 0.75rem; border-radius: 0.35rem; background: rgba(245, 158, 11, 0.12); border: 1px solid #f59e0b; color: #d97706; font-size: 0.75rem; line-height: 1.4;">
+            ⚠️ <strong>Firmware v1.1.12+ Required for Remote Sync:</strong> This node is on <span id="editStationRemoteCfgFw">--</span>. Any changes saved here will be encrypted and queued until the node updates to v1.1.12 or newer.
+          </div>
+
+          <div id="editStationNetworksList" style="display: flex; flex-direction: column; gap: 0.5rem;"></div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <button type="button" id="editStationAddNetBtn" class="admin-btn secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="addEditNetworkRow()">+ Add Wi-Fi Network</button>
+            <span style="font-size: 0.72rem; color: var(--text-muted);">Max 5 networks</span>
           </div>
         </div>
 
@@ -2301,7 +2332,7 @@
 
         <div class="admin-input-group">
           <label for="editStationTargetInput">Pinned OTA Target Version <span style="font-size:0.75rem; color:var(--text-muted); font-weight:normal;">(Optional)</span></label>
-          <input type="text" id="editStationTargetInput" placeholder="Leave blank for channel default, or enter e.g. 1.1.11" />
+          <input type="text" id="editStationTargetInput" placeholder="Leave blank for channel default, or enter e.g. 1.1.12" />
           <div style="font-size: 0.725rem; color: var(--text-muted); margin-top: 0.25rem;">
             Force node to a specific release tag. Leave empty to automatically follow Stable or Canary.
           </div>
@@ -2328,7 +2359,7 @@
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.11)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.12)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -2979,7 +3010,72 @@
       openEditStationModal(currentStationId);
     }
 
-    function openEditStationModal(stationId) {
+    let editStationNetworks = [];
+    let editStationConfigLoaded = false;
+
+    function renderEditNetworksList() {
+      const container = document.getElementById("editStationNetworksList");
+      const addBtn = document.getElementById("editStationAddNetBtn");
+      if (!container) return;
+
+      if (addBtn) {
+        addBtn.disabled = editStationNetworks.length >= 5;
+      }
+
+      if (editStationNetworks.length === 0) {
+        container.innerHTML = '<div style="font-size: 0.78rem; color: var(--text-muted); padding: 0.5rem; border: 1px dashed var(--card-border); border-radius: 0.35rem; text-align: center;">No monitored networks reported yet. Click "+ Add Wi-Fi Network" to configure remotely.</div>';
+        return;
+      }
+
+      container.innerHTML = editStationNetworks.map(function(net, idx) {
+        const ssidVal = escapeHtml(net.ssid || "");
+        const passVal = escapeHtml(net.password || "");
+        const isVisible = !!net._showPass;
+        const inputType = isVisible ? "text" : "password";
+        const eyeLabel = isVisible ? "🙈" : "👁️";
+        const eyeTitle = isVisible ? "Hide password" : "Show password";
+        return '<div class="edit-net-row" style="display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 0.4rem; align-items: center;">' +
+          '<input type="text" class="edit-net-ssid" data-idx="' + idx + '" maxlength="32" placeholder="Wi-Fi SSID" value="' + ssidVal + '" oninput="updateEditNetworkSsid(' + idx + ', this.value)" style="padding: 0.4rem 0.55rem; font-size: 0.82rem; border: 1px solid var(--card-border); border-radius: 0.35rem; background: var(--bg-color); color: var(--text-main);" />' +
+          '<input type="' + inputType + '" class="edit-net-pass" data-idx="' + idx + '" maxlength="64" placeholder="Password (open if blank)" value="' + passVal + '" oninput="updateEditNetworkPass(' + idx + ', this.value)" style="padding: 0.4rem 0.55rem; font-size: 0.82rem; border: 1px solid var(--card-border); border-radius: 0.35rem; background: var(--bg-color); color: var(--text-main); font-family: monospace;" />' +
+          '<button type="button" class="admin-btn secondary" style="padding: 0.35rem 0.5rem; font-size: 0.82rem;" onclick="toggleEditNetworkPass(' + idx + ')" title="' + eyeTitle + '">' + eyeLabel + '</button>' +
+          '<button type="button" class="admin-btn danger" style="padding: 0.35rem 0.5rem; font-size: 0.82rem;" onclick="removeEditNetworkRow(' + idx + ')" title="Remove network">✕</button>' +
+        '</div>';
+      }).join("");
+    }
+
+    function updateEditNetworkSsid(idx, val) {
+      if (editStationNetworks[idx]) {
+        editStationNetworks[idx].ssid = val;
+      }
+    }
+
+    function updateEditNetworkPass(idx, val) {
+      if (editStationNetworks[idx]) {
+        editStationNetworks[idx].password = val;
+      }
+    }
+
+    function toggleEditNetworkPass(idx) {
+      if (editStationNetworks[idx]) {
+        editStationNetworks[idx]._showPass = !editStationNetworks[idx]._showPass;
+        renderEditNetworksList();
+      }
+    }
+
+    function addEditNetworkRow() {
+      if (editStationNetworks.length >= 5) return;
+      editStationNetworks.push({ ssid: "", password: "", _showPass: true });
+      editStationConfigLoaded = true;
+      renderEditNetworksList();
+    }
+
+    function removeEditNetworkRow(idx) {
+      editStationNetworks.splice(idx, 1);
+      editStationConfigLoaded = true;
+      renderEditNetworksList();
+    }
+
+    async function openEditStationModal(stationId) {
       if (!stationId) return;
       const modal = document.getElementById("editStationModal");
       if (!modal) return;
@@ -2993,7 +3089,10 @@
         st = currentStationData.station;
       }
 
-      document.getElementById("editStationIdBadge").innerText = stationId;
+      const badge = document.getElementById("editStationIdBadge");
+      badge.innerText = stationId;
+      badge.setAttribute("data-original-id", stationId);
+      document.getElementById("editStationNameInput").value = stationId;
       document.getElementById("editStationDescInput").value = st ? (st.description || "") : "";
       
       const fw = st ? (st.firmware_version || "") : "";
@@ -3018,13 +3117,58 @@
         if (canaryWarn) canaryWarn.style.display = "none";
       }
 
+      const remoteWarn = document.getElementById("editStationRemoteCfgWarning");
+      const remoteFw = document.getElementById("editStationRemoteCfgFw");
+      if (!isFirmwareAtLeast(fw, "1.1.12")) {
+        if (remoteFw) remoteFw.innerText = fw ? ("v" + fw) : "unknown";
+        if (remoteWarn) remoteWarn.style.display = "block";
+      } else {
+        if (remoteWarn) remoteWarn.style.display = "none";
+      }
+
       document.getElementById("editStationTargetInput").value = st ? (st.target_version || "") : "";
 
       const errBox = document.getElementById("editStationError");
       if (errBox) errBox.style.display = "none";
 
+      editStationNetworks = [];
+      editStationConfigLoaded = false;
+      const statusEl = document.getElementById("editStationConfigStatus");
+      const listEl = document.getElementById("editStationNetworksList");
+      if (statusEl) statusEl.innerText = "Decrypting...";
+      if (listEl) listEl.innerHTML = '<div style="font-size:0.78rem; color:var(--text-muted); padding:0.4rem;">Loading encrypted station configuration...</div>';
+
       modal.classList.add("active");
       document.body.style.overflow = "hidden";
+
+      try {
+        const res = await fetch(API_BASE + "/api/admin/station/config?station_id=" + encodeURIComponent(stationId), {
+          headers: getAdminAuthHeaders()
+        });
+        const cfg = await res.json();
+        if (res.ok && cfg.success) {
+          editStationNetworks = Array.isArray(cfg.networks)
+            ? cfg.networks.map(function(n) { return { ssid: n.ssid || "", password: n.password || "", _showPass: false }; })
+            : [];
+          editStationConfigLoaded = true;
+          if (statusEl) {
+            if (cfg.has_pending_config) {
+              statusEl.innerHTML = '<span style="color:#f59e0b; font-weight:600;">⏳ Pending Station Sync (v' + (cfg.config_version || 1) + ')</span>';
+            } else if (cfg.has_config) {
+              statusEl.innerHTML = '<span style="color:#10b981; font-weight:600;">✓ Synced (v' + (cfg.config_version || 0) + ')</span>';
+            } else {
+              statusEl.innerText = "Awaiting first station config report";
+            }
+          }
+          renderEditNetworksList();
+        } else {
+          if (statusEl) statusEl.innerText = "Unable to load config";
+          renderEditNetworksList();
+        }
+      } catch (e) {
+        if (statusEl) statusEl.innerText = "Error loading config";
+        renderEditNetworksList();
+      }
     }
 
     function closeEditStationModal() {
@@ -3042,7 +3186,9 @@
     }
 
     async function submitEditStationModal() {
-      const stationId = document.getElementById("editStationIdBadge").innerText;
+      const badge = document.getElementById("editStationIdBadge");
+      const stationId = badge.getAttribute("data-original-id") || badge.innerText;
+      const newStationId = document.getElementById("editStationNameInput").value.trim();
       const desc = document.getElementById("editStationDescInput").value.trim();
       const canaryBox = document.getElementById("editStationCanaryCheckbox");
       const isCanary = canaryBox.disabled ? false : canaryBox.checked;
@@ -3051,6 +3197,39 @@
       const saveBtn = document.getElementById("editStationSaveBtn");
 
       if (!stationId) return;
+      if (!newStationId) {
+        if (errBox) {
+          errBox.innerText = "Station Name (ID) cannot be empty.";
+          errBox.style.display = "block";
+        }
+        return;
+      }
+
+      const payload = {
+        station_id: stationId,
+        new_station_id: newStationId,
+        description: desc,
+        is_canary: isCanary,
+        target_version: targetVer || null
+      };
+
+      if (editStationConfigLoaded && editStationNetworks.length > 0) {
+        const cleanedNets = [];
+        for (let i = 0; i < editStationNetworks.length; i++) {
+          const ssid = (editStationNetworks[i].ssid || "").trim();
+          const password = editStationNetworks[i].password || "";
+          if (!ssid) {
+            if (errBox) {
+              errBox.innerText = "Each monitored Wi-Fi network must have a non-empty SSID (or remove blank rows).";
+              errBox.style.display = "block";
+            }
+            return;
+          }
+          cleanedNets.push({ ssid: ssid, password: password });
+        }
+        payload.networks = cleanedNets;
+      }
+
       if (saveBtn) {
         saveBtn.disabled = true;
         saveBtn.innerText = "Saving...";
@@ -3061,19 +3240,21 @@
         const res = await fetch(API_BASE + "/api/admin/station/update", {
           method: "POST",
           headers: getAdminAuthHeaders(),
-          body: JSON.stringify({
-            station_id: stationId,
-            description: desc,
-            is_canary: isCanary,
-            target_version: targetVer || null
-          })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (res.ok && data.success) {
+          const effectiveId = data.station_id || newStationId;
+          if (currentStationId === stationId && effectiveId !== stationId) {
+            currentStationId = effectiveId;
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState({}, "", "/" + encodeURIComponent(effectiveId));
+            }
+          }
           closeEditStationModal();
           if (typeof loadAdminOverview === "function") loadAdminOverview();
           if (typeof loadStations === "function") loadStations();
-          if (currentStationId === stationId) loadStationDetails(stationId);
+          if (currentStationId === effectiveId) loadStationDetails(effectiveId);
         } else {
           if (errBox) {
             errBox.innerText = data.error || "Failed to update station settings";
@@ -3099,6 +3280,12 @@
       const stationId = btn.getAttribute("data-station");
       if (!stationId) return;
       openEditStationModal(stationId);
+    }
+
+    function onDeleteStationBtnClick(btn) {
+      const stationId = btn.getAttribute("data-station");
+      if (!stationId) return;
+      deleteStationPrompt(stationId);
     }
 
     function editStationConfig(stationId) {
@@ -3128,6 +3315,9 @@
         });
         const data = await res.json();
         if (res.ok && data.success) {
+          if (currentStationId === stationId) {
+            currentStationId = "";
+          }
           alert(data.message || "Station deleted successfully!");
           loadAdminOverview();
           loadStations();

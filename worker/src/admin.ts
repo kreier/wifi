@@ -1,6 +1,7 @@
-import { Env } from "./types";
+import { Env, MonitoredNetworkItem } from "./types";
 import { Database } from "./db";
 import { invalidateMemoryCache } from "./api";
+import { encryptStationConfig, decryptStationConfig } from "./crypto";
 
 // Helper for constant-time or secure string comparison
 function timingSafeEqual(a: string, b: string): boolean {
@@ -222,11 +223,48 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
     }
   }
 
+  // 5a. Get Station Encrypted Config (Decrypted for authenticated admin)
+  if (subPath === "station/config" && request.method === "GET") {
+    try {
+      const url = new URL(request.url);
+      const stationId = (url.searchParams.get("station_id") || "").trim();
+      if (!stationId) {
+        return jsonResponse({ error: "Missing required station_id" }, 400);
+      }
+
+      const station = await db.getStationById(stationId);
+      if (!station) {
+        return jsonResponse({ error: `Station '${stationId}' not found` }, 404);
+      }
+
+      const rawEnc = station.pending_config_enc || station.config_enc || null;
+      const decrypted = rawEnc ? await decryptStationConfig(rawEnc, station.device_token) : null;
+
+      return jsonResponse({
+        success: true,
+        station_id: station.station_id,
+        description: station.description || "",
+        firmware_version: station.firmware_version || null,
+        board_type: station.board_type || null,
+        is_canary: !!station.is_canary,
+        target_version: station.target_version || null,
+        has_config: !!rawEnc,
+        has_pending_config: !!station.pending_config_enc,
+        config_version: station.config_version || 0,
+        config_synced_at: station.config_synced_at || null,
+        networks: decrypted?.networks || []
+      });
+    } catch (e: any) {
+      return jsonResponse({ error: e.message || "Failed to load station config" }, 500);
+    }
+  }
+
   // 5. Update Station Configuration
   if (subPath === "station/update" && request.method === "POST") {
     try {
       const body = await request.json() as any;
       const stationId = (body.station_id || "").trim();
+      const newStationIdRaw = typeof body.new_station_id === "string" ? body.new_station_id.trim() : "";
       const description = (body.description || "").trim();
       const isCanary = body.is_canary ? 1 : 0;
       const targetVersion = body.target_version ? String(body.target_version).trim() : null;
@@ -235,8 +273,94 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
         return jsonResponse({ error: "Missing required station_id" }, 400);
       }
 
-      await db.updateStationSettings(stationId, description, isCanary, targetVersion);
-      return jsonResponse({ success: true, message: `Station '${stationId}' settings updated successfully` });
+      const existing = await db.getStationById(stationId);
+      if (!existing) {
+        return jsonResponse({ error: `Station '${stationId}' not found` }, 404);
+      }
+
+      let effectiveStationId = stationId;
+      let renamed = false;
+
+      if (newStationIdRaw && newStationIdRaw !== stationId) {
+        if (newStationIdRaw.length > 63) {
+          return jsonResponse({ error: "Station name must be 63 characters or fewer" }, 400);
+        }
+        const conflict = await db.getStationById(newStationIdRaw);
+        if (conflict) {
+          return jsonResponse({ error: `Station '${newStationIdRaw}' already exists` }, 409);
+        }
+        await db.renameStation(stationId, newStationIdRaw);
+        effectiveStationId = newStationIdRaw;
+        renamed = true;
+      }
+
+      await db.updateStationSettings(effectiveStationId, description, isCanary, targetVersion);
+
+      let configQueued = false;
+      const hasNetworksInput = Array.isArray(body.networks);
+      const descriptionChanged = description !== (existing.description || "");
+
+      if (hasNetworksInput || renamed || descriptionChanged) {
+        let effectiveNetworks: MonitoredNetworkItem[] = [];
+
+        if (hasNetworksInput) {
+          const rawNets = body.networks as any[];
+          if (rawNets.length > 5) {
+            return jsonResponse({ error: "Maximum 5 monitored Wi-Fi networks allowed" }, 400);
+          }
+          for (const item of rawNets) {
+            const ssid = typeof item?.ssid === "string" ? item.ssid.trim() : "";
+            const password = typeof item?.password === "string" ? item.password : "";
+            if (!ssid) {
+              return jsonResponse({ error: "Wi-Fi SSID cannot be empty" }, 400);
+            }
+            if (ssid.length > 32) {
+              return jsonResponse({ error: `SSID '${ssid}' exceeds 32 characters` }, 400);
+            }
+            if (password.length > 64) {
+              return jsonResponse({ error: `Password for '${ssid}' exceeds 64 characters` }, 400);
+            }
+            effectiveNetworks.push({ ssid, password });
+          }
+          if (effectiveNetworks.length === 0) {
+            return jsonResponse({ error: "At least one monitored Wi-Fi network is required" }, 400);
+          }
+        } else {
+          const rawEnc = existing.pending_config_enc || existing.config_enc || null;
+          const prevDecrypted = rawEnc ? await decryptStationConfig(rawEnc, existing.device_token) : null;
+          if (prevDecrypted && Array.isArray(prevDecrypted.networks) && prevDecrypted.networks.length > 0) {
+            effectiveNetworks = prevDecrypted.networks;
+          }
+        }
+
+        if (effectiveNetworks.length > 0 || renamed || descriptionChanged) {
+          const nextVer = (existing.config_version || 0) + 1;
+          const envelope = await encryptStationConfig(
+            {
+              config_version: nextVer,
+              station_id: effectiveStationId,
+              description,
+              networks: effectiveNetworks
+            },
+            existing.device_token
+          );
+          await db.queuePendingStationConfig(effectiveStationId, JSON.stringify(envelope), nextVer);
+          configQueued = true;
+        }
+      }
+
+      invalidateMemoryCache(stationId);
+      if (renamed) {
+        invalidateMemoryCache(effectiveStationId);
+      }
+
+      return jsonResponse({
+        success: true,
+        station_id: effectiveStationId,
+        renamed,
+        config_queued: configQueued,
+        message: `Station '${effectiveStationId}' settings updated successfully`
+      });
     } catch (e: any) {
       return jsonResponse({ error: e.message || "Failed to update station" }, 500);
     }
@@ -254,6 +378,7 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
       }
 
       await db.deleteStation(stationId, purgeData);
+      invalidateMemoryCache(stationId);
       return jsonResponse({
         success: true,
         message: `Station '${stationId}' ${purgeData ? "and all its telemetry" : ""} deleted successfully`

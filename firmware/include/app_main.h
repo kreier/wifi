@@ -55,6 +55,7 @@ public:
             _configMgr.loadConfig(_config);
             _led.setPin(_config.hw.status_led_pin);
             _led.setActiveLow(_config.hw.led_active_low);
+            _configDirtyToReport = true;
         }
 
         // Attempt zero-trust token registration if needed
@@ -102,6 +103,7 @@ public:
             _configMgr.loadConfig(_config);
             _led.setPin(_config.hw.status_led_pin);
             _led.setActiveLow(_config.hw.led_active_low);
+            _configDirtyToReport = true;
             ensureDeviceRegistered();
             return;
         }
@@ -120,6 +122,7 @@ public:
                 _configMgr.loadConfig(_config);
                 _led.setPin(_config.hw.status_led_pin);
                 _led.setActiveLow(_config.hw.led_active_low);
+                _configDirtyToReport = true;
                 ensureDeviceRegistered();
                 return;
             }
@@ -346,6 +349,7 @@ public:
                 _configMgr.loadConfig(_config);
                 _led.setPin(_config.hw.status_led_pin);
                 _led.setActiveLow(_config.hw.led_active_low);
+                _configDirtyToReport = true;
                 ensureDeviceRegistered();
             }
         }
@@ -508,11 +512,26 @@ private:
 
             // 3. Transmit current cycle directly from RAM (ZERO FLASH WEAR)
             String currentPayload = serializeCycleJson(cycle);
-            bool ok = ApiClient::uploadTelemetry(_config.worker_url, token, currentPayload);
+            TelemetryResponseFlags respFlags;
+            bool ok = ApiClient::uploadTelemetry(_config.worker_url, token, currentPayload, &respFlags);
 
             if (ok) {
                 ChannelHistory::instance().markSlotTransmitted(currentEpoch);
                 Serial.printf("[Main] Telemetry uploaded directly from RAM via '%s'.\n", apName);
+
+                // 4. Encrypted Remote Config Sync (piggybacked on telemetry response)
+                if (respFlags.config_changed) {
+                    int appliedVer = 0;
+                    if (ApiClient::fetchPendingConfig(_config.worker_url, token, _config, _configMgr, appliedVer)) {
+                        if (ApiClient::reportStationConfig(_config.worker_url, token, _config, "ack", appliedVer)) {
+                            _configDirtyToReport = false;
+                        }
+                    }
+                } else if (respFlags.config_report_needed || _configDirtyToReport) {
+                    if (ApiClient::reportStationConfig(_config.worker_url, token, _config, "report", 0)) {
+                        _configDirtyToReport = false;
+                    }
+                }
             } else {
                 Serial.printf("[Main] Upload failed via '%s' (no internet access).\n", apName);
             }
@@ -897,6 +916,7 @@ private:
     uint64_t _lastOtaCheckEpoch;
 
     // Power-aware measurement matrix state & RAM accumulators
+    bool _configDirtyToReport = false;
     uint32_t _batteryCycleCount = 0;
     uint8_t  _usbSubcycle = 0;
     uint32_t _powered10mCount = 0;

@@ -21,6 +21,29 @@ export interface StationRecord {
   battery_mv?: number | null;
   is_canary?: number | null;
   ota_url?: string | null;
+  config_enc?: string | null;
+  pending_config_enc?: string | null;
+  config_version?: number | null;
+  config_synced_at?: number | null;
+}
+
+export interface EncryptedConfigEnvelope {
+  alg: "AES-256-GCM";
+  iv: string;
+  ct: string;
+  tag: string;
+}
+
+export interface MonitoredNetworkItem {
+  ssid: string;
+  password: string;
+}
+
+export interface StationRemoteConfigPayload {
+  config_version?: number;
+  station_id?: string;
+  description?: string;
+  networks: MonitoredNetworkItem[];
 }
 
 export interface MeasurementRecord {

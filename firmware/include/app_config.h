@@ -101,6 +101,12 @@ public:
             prefs.putString(ssidKey.c_str(), config.networks[i].ssid);
             prefs.putString(passKey.c_str(), config.networks[i].password);
         }
+        for (uint8_t i = config.network_count; i < MAX_MONITORED_NETWORKS; i++) {
+            String ssidKey = "ssid_" + String(i);
+            String passKey = "pass_" + String(i);
+            prefs.remove(ssidKey.c_str());
+            prefs.remove(passKey.c_str());
+        }
 
         // Hardware Profile
         prefs.putUChar("hw_type", config.hw.board_type);

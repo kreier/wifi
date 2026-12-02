@@ -52,21 +52,24 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   const cycles: TelemetryCyclePayload[] = Array.isArray(rawBody) ? rawBody : [rawBody as TelemetryCyclePayload];
 
   // Auto-sync station name & description if changed in captive portal
+  // Skip when pending_config_enc is queued so an admin rename/edit isn't reverted before the station syncs it.
   let wasRenamed = false;
-  for (const c of cycles) {
-    if (c.station_id && c.station_id.trim() && c.station_id.trim() !== station.station_id) {
-      const newStationId = c.station_id.trim();
-      console.log(`[Telemetry] Station rename detected from '${station.station_id}' to '${newStationId}'`);
-      await db.renameStation(station.station_id, newStationId);
-      invalidateMemoryCache(station.station_id);
-      station.station_id = newStationId;
-      wasRenamed = true;
-    }
-    if (c.description && c.description.trim() && c.description.trim() !== station.description) {
-      const newDesc = c.description.trim();
-      console.log(`[Telemetry] Station description update detected for '${station.station_id}': '${newDesc}'`);
-      await db.updateStationDescription(station.station_id, newDesc);
-      station.description = newDesc;
+  if (!station.pending_config_enc) {
+    for (const c of cycles) {
+      if (c.station_id && c.station_id.trim() && c.station_id.trim() !== station.station_id) {
+        const newStationId = c.station_id.trim();
+        console.log(`[Telemetry] Station rename detected from '${station.station_id}' to '${newStationId}'`);
+        await db.renameStation(station.station_id, newStationId);
+        invalidateMemoryCache(station.station_id);
+        station.station_id = newStationId;
+        wasRenamed = true;
+      }
+      if (c.description && c.description.trim() && c.description.trim() !== station.description) {
+        const newDesc = c.description.trim();
+        console.log(`[Telemetry] Station description update detected for '${station.station_id}': '${newDesc}'`);
+        await db.updateStationDescription(station.station_id, newDesc);
+        station.description = newDesc;
+      }
     }
   }
 
@@ -307,7 +310,10 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       inserted_measurements: insertedM,
       inserted_surveys: insertedS,
       inserted_channels: insertedChannels,
-      cycles_processed: cycles.length
+      cycles_processed: cycles.length,
+      config_changed: Boolean(station.pending_config_enc),
+      config_version: station.config_version || 0,
+      config_report_needed: !station.config_enc
     }),
     {
       status: 200,

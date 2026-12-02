@@ -15,6 +15,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.12] - 2026-12-02
+
+### Added & Enhanced (Encrypted Remote Station Configuration & Fleet Admin)
+- **End-to-End Encrypted Remote Station Configuration (`crypto.ts`, `station_config.ts`, `config_crypto.h`)**:
+  - Derived a per-station 256-bit AES-GCM key (`SHA-256("kreier-wifi-config-v1:" + device_token)`) from the existing exchanged device token so monitored Wi-Fi SSIDs, passwords, and station metadata are never transmitted or stored in plaintext in D1.
+  - Added `/api/station/config` (`GET` pending encrypted config, `POST` encrypted report/ack) and piggybacked `config_changed` / `config_report_needed` flags on the `POST /data` telemetry response for zero-overhead polling.
+  - Added AES-256-GCM encryption/decryption using ESP32 hardware-backed mbedTLS (`config_crypto.h`) with NVS persistence and automatic stale key cleanup (`app_config.h`, `api_client.h`, `app_main.h`).
+- **Enhanced "Configure Station" Modal (`frontend.ts`, `admin.ts`, `db.ts`)**:
+  - Added **Station Name (ID)** editing with full multi-table cascade rename across all D1 telemetry and summary tables (`db.renameStation`), plus **Location / Description** editing.
+  - Added **Monitored Wi-Fi Networks** editor displaying current decrypted networks with per-row password show/hide (`👁️` / `🙈`) toggles, add/remove controls (1–5 networks), and sync status indicator.
+  - Prevented telemetry auto-sync from reverting queued admin station renames or description changes prior to station sync.
+
+### Fixed
+- **Station Delete Button (`frontend.ts`, `admin.ts`)**:
+  - Defined the missing `onDeleteStationBtnClick(btn)` handler referenced by the fleet table's Delete button, cleared `currentStationId` when deleting the active station, and invalidated Worker in-memory cache upon deletion.
+
+---
+
 ## [1.1.11] - 2026-11-29
 
 ### Added & Enhanced (Web Dashboard & Historical Heatmaps)
