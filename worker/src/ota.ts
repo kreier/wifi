@@ -159,6 +159,9 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
 // Handles binary delivery with Cloudflare R2 as primary and GitHub Releases / Pages as backup
 export async function handleFirmwareDownload(filename: string, request: Request, env: Env): Promise<Response> {
   const stableTag = `v${env.STABLE_VERSION || "1.1.12"}`;
+  const reqUrl = new URL(request.url);
+  const isVersionedUrl = /v\d+\.\d+\.\d+/.test(filename) || reqUrl.searchParams.has("v");
+  const primaryCacheControl = isVersionedUrl ? "public, max-age=86400" : "no-cache, must-revalidate";
 
   // 1. Try Cloudflare R2 Storage (Zero egress fees, high speed)
   if (env.OTA_BUCKET) {
@@ -172,7 +175,7 @@ export async function handleFirmwareDownload(filename: string, request: Request,
         headers.set("ETag", r2Object.httpEtag);
         headers.set("Content-Disposition", `attachment; filename="${filename}"`);
         headers.set("Access-Control-Allow-Origin", "*");
-        headers.set("Cache-Control", "public, max-age=86400");
+        headers.set("Cache-Control", primaryCacheControl);
 
         return new Response(r2Object.body, {
           status: 200,
@@ -239,7 +242,7 @@ export async function handleFirmwareDownload(filename: string, request: Request,
       if (len) headers.set("Content-Length", len);
       headers.set("Content-Disposition", `attachment; filename="${filename}"`);
       headers.set("Access-Control-Allow-Origin", "*");
-      headers.set("Cache-Control", "public, max-age=86400");
+      headers.set("Cache-Control", primaryCacheControl);
 
       return new Response(ghResponse.body, {
         status: 200,
@@ -295,7 +298,7 @@ export async function handleFirmwareDownload(filename: string, request: Request,
       if (len) headers.set("Content-Length", len);
       headers.set("Content-Disposition", `attachment; filename="${filename}"`);
       headers.set("Access-Control-Allow-Origin", "*");
-      headers.set("Cache-Control", "public, max-age=86400");
+      headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
 
       return new Response(pagesResponse.body, {
         status: 200,

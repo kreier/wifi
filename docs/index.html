@@ -2616,7 +2616,7 @@
       return s;
     }
 
-    function parseAppBankInfo(bytes, label, address, slotIndex) {
+    function parseAppBankInfo(bytes, label, address, slotIndex, verChunk) {
       const info = {
         slotIndex: slotIndex,
         label: label,
@@ -2660,9 +2660,10 @@
       }
       info.shaPrefix = sha;
 
+      const scanBuf = verChunk || bytes;
       let rawStr = "";
-      for (let i = 0; i < bytes.length; i++) {
-        rawStr += String.fromCharCode(bytes[i]);
+      for (let i = 0; i < scanBuf.length; i++) {
+        rawStr += String.fromCharCode(scanBuf[i]);
       }
       if (rawStr.indexOf("kreier/wifi Unified Firmware") !== -1) {
         info.isKreierWifi = true;
@@ -2673,6 +2674,21 @@
         info.fwVersion = m[1];
       }
       return info;
+    }
+
+    async function safeReadFlash(addr, size) {
+      const data = await otaInspectorLoader.readFlash(addr, size);
+      // ESP32 stub flasher sends a trailing 16-byte MD5 SLIP packet after ESP_READ_FLASH;
+      // esptool-js returns before reading it, which desynchronizes subsequent readFlash calls.
+      try {
+        await otaInspectorTransport.read(500);
+      } catch (e) {}
+      if (typeof otaInspectorTransport.drainInput === "function") {
+        try {
+          await otaInspectorTransport.drainInput(25, 100);
+        } catch (e) {}
+      }
+      return data;
     }
 
     function renderOtaInspectorState() {
@@ -2784,21 +2800,31 @@
 
         const chipName = (otaInspectorLoader.chip && otaInspectorLoader.chip.CHIP_NAME) || otaInspectorLoader.chipName || "ESP32";
         otaLog("[USB] Connected to " + chipName + ". Reading partition table (0x8000)...");
-        const partBytes = await otaInspectorLoader.readFlash(0x8000, 0x1000);
+        const partBytes = await safeReadFlash(0x8000, 0x1000);
         const parts = parseEspPartitionTable(partBytes);
         otaLog("[USB] Partitions: otadata=0x" + parts.otadataAddr.toString(16) + ", app0=0x" + parts.app0Addr.toString(16) + ", app1=0x" + parts.app1Addr.toString(16));
 
         otaLog("[USB] Reading otadata (0x" + parts.otadataAddr.toString(16) + ")...");
-        const otaBytes = await otaInspectorLoader.readFlash(parts.otadataAddr, 0x2000);
+        const otaBytes = await safeReadFlash(parts.otadataAddr, 0x2000);
         const otaInfo = parseOtaData(otaBytes);
 
-        otaLog("[USB] Reading app0 header & version (0x" + parts.app0Addr.toString(16) + ")...");
-        const app0Bytes = await otaInspectorLoader.readFlash(parts.app0Addr, 0x6000);
-        const app0Info = parseAppBankInfo(app0Bytes, "app0", parts.app0Addr, 0);
+        otaLog("[USB] Inspecting app0 header (0x" + parts.app0Addr.toString(16) + ")...");
+        const app0Hdr = await safeReadFlash(parts.app0Addr, 0x1000);
+        let app0VerChunk = null;
+        if (app0Hdr && app0Hdr.length >= 0x100 && app0Hdr[0] === 0xE9 && readU32LE(app0Hdr, 0x20) === 0xABCD5432) {
+          otaLog("[USB] Reading app0 version metadata...");
+          app0VerChunk = await safeReadFlash(parts.app0Addr + 0x2000, 0x4000);
+        }
+        const app0Info = parseAppBankInfo(app0Hdr, "app0", parts.app0Addr, 0, app0VerChunk);
 
-        otaLog("[USB] Reading app1 header & version (0x" + parts.app1Addr.toString(16) + ")...");
-        const app1Bytes = await otaInspectorLoader.readFlash(parts.app1Addr, 0x6000);
-        const app1Info = parseAppBankInfo(app1Bytes, "app1", parts.app1Addr, 1);
+        otaLog("[USB] Inspecting app1 header (0x" + parts.app1Addr.toString(16) + ")...");
+        const app1Hdr = await safeReadFlash(parts.app1Addr, 0x1000);
+        let app1VerChunk = null;
+        if (app1Hdr && app1Hdr.length >= 0x100 && app1Hdr[0] === 0xE9 && readU32LE(app1Hdr, 0x20) === 0xABCD5432) {
+          otaLog("[USB] Reading app1 version metadata...");
+          app1VerChunk = await safeReadFlash(parts.app1Addr + 0x2000, 0x4000);
+        }
+        const app1Info = parseAppBankInfo(app1Hdr, "app1", parts.app1Addr, 1, app1VerChunk);
 
         otaInspectorState = {
           chip: chipName,
@@ -2854,7 +2880,7 @@
           compress: true
         });
 
-        const verifyBytes = await otaInspectorLoader.readFlash(otaInspectorState.otadataAddr, 0x2000);
+        const verifyBytes = await safeReadFlash(otaInspectorState.otadataAddr, 0x2000);
         const verified = parseOtaData(verifyBytes);
         otaInspectorState.activeSlot = verified.activeSlot;
         otaInspectorState.currentSeq = verified.currentSeq;
@@ -3221,7 +3247,7 @@
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile;
+        const fullManifestPath = basePath + manifestFile + "?v=1.1.12";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3233,7 +3259,7 @@
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file;
+          el.href = basePath + "firmware/" + file + "?v=1.1.12";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }
