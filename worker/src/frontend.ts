@@ -2697,14 +2697,25 @@ export function renderDashboardHtml(): string {
 
       const st = otaInspectorState;
       const activeLabel = st.activeSlot === 1 ? "app1 (ota_1)" : "app0 (ota_0)";
+      const opt0Label = "app0 (0x" + st.app0Addr.toString(16) + ") — " + (st.banks[0] && st.banks[0].valid ? (st.banks[0].fwVersion ? ("v" + st.banks[0].fwVersion) : "Valid Image") : "Empty");
+      const opt1Label = "app1 (0x" + st.app1Addr.toString(16) + ") — " + (st.banks[1] && st.banks[1].valid ? (st.banks[1].fwVersion ? ("v" + st.banks[1].fwVersion) : "Valid Image") : "Empty");
       sumEl.style.display = "block";
       sumEl.innerHTML =
         '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;align-items:center;">' +
           '<div><strong>Chip:</strong> <span style="color:var(--primary);">' + escapeHtml(st.chip) + '</span></div>' +
-          '<div><strong>Boot Target:</strong> <span style="color:#10b981;font-weight:700;">' + activeLabel + '</span> <span style="color:var(--text-muted);font-family:monospace;">(seq ' + st.currentSeq + ')</span></div>' +
+          '<div><strong>Active Boot:</strong> <span style="color:#10b981;font-weight:700;">' + activeLabel + '</span> <span style="color:var(--text-muted);font-family:monospace;">(seq ' + st.currentSeq + ')</span></div>' +
         '</div>' +
         '<div style="margin-top:0.35rem;font-size:0.74rem;color:var(--text-muted);font-family:monospace;">' +
           'otadata: 0x' + st.otadataAddr.toString(16) + ' | app0: 0x' + st.app0Addr.toString(16) + ' | app1: 0x' + st.app1Addr.toString(16) +
+        '</div>' +
+        '<div style="margin-top:0.65rem;padding-top:0.65rem;border-top:1px solid var(--card-border);display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">' +
+          '<label for="otaBootSelect" style="font-size:0.78rem;font-weight:600;color:var(--text-main);">Boot Partition:</label>' +
+          '<select id="otaBootSelect" style="flex:1;min-width:190px;padding:0.4rem 0.6rem;border-radius:0.4rem;border:1px solid var(--card-border);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-size:0.8rem;font-family:monospace;">' +
+            '<option value="0"' + (st.activeSlot === 0 ? ' selected' : '') + '>' + escapeHtml(opt0Label) + '</option>' +
+            '<option value="1"' + (st.activeSlot === 1 ? ' selected' : '') + '>' + escapeHtml(opt1Label) + '</option>' +
+          '</select>' +
+          '<button type="button" class="admin-btn secondary" style="padding:0.4rem 0.75rem;font-size:0.78rem;" onclick="applySelectedBootPartition(false)">Set Boot</button>' +
+          '<button type="button" class="admin-btn primary" style="padding:0.4rem 0.75rem;font-size:0.78rem;" onclick="applySelectedBootPartition(true)">🔁 Set &amp; Reboot</button>' +
         '</div>';
 
       gridEl.innerHTML = st.banks.map(function(b) {
@@ -2733,10 +2744,12 @@ export function renderDashboardHtml(): string {
         }
 
         let actionHtml = "";
-        if (!isActive && b.valid) {
+        if (!isActive) {
+          const btnClass = b.valid ? "admin-btn primary" : "admin-btn secondary";
+          const btnLabel = b.valid ? ("🔁 Switch Boot to " + escapeHtml(b.label)) : ("⚠️ Force Boot to " + escapeHtml(b.label));
           actionHtml =
-            '<button type="button" class="admin-btn primary" style="margin-top:0.75rem;width:100%;padding:0.45rem 0.75rem;font-size:0.8rem;" onclick="switchOtaBank(' + b.slotIndex + ')">' +
-              '🔁 Switch Boot to ' + escapeHtml(b.label) +
+            '<button type="button" class="' + btnClass + '" style="margin-top:0.75rem;width:100%;padding:0.45rem 0.75rem;font-size:0.8rem;" onclick="switchOtaBank(' + b.slotIndex + ', false)">' +
+              btnLabel +
             '</button>';
         }
 
@@ -2749,6 +2762,13 @@ export function renderDashboardHtml(): string {
           actionHtml +
         '</div>';
       }).join("");
+    }
+
+    function applySelectedBootPartition(autoReboot) {
+      const sel = document.getElementById("otaBootSelect");
+      if (!sel) return;
+      const targetSlot = parseInt(sel.value, 10) === 1 ? 1 : 0;
+      switchOtaBank(targetSlot, !!autoReboot);
     }
 
     async function runOtaBankInspect() {
@@ -2847,10 +2867,14 @@ export function renderDashboardHtml(): string {
       }
     }
 
-    async function switchOtaBank(targetSlot) {
+    async function switchOtaBank(targetSlot, autoReboot) {
       if (!otaInspectorLoader || !otaInspectorState) return;
       const targetLabel = targetSlot === 1 ? "app1" : "app0";
-      if (!confirm("Switch active boot partition to " + targetLabel + "? Your NVS settings and both firmware banks remain intact.")) {
+      const targetBank = otaInspectorState.banks && otaInspectorState.banks[targetSlot];
+      const warnInvalid = (!targetBank || !targetBank.valid)
+        ? (String.fromCharCode(10, 10) + "WARNING: " + targetLabel + " does not appear to contain a valid ESP32 firmware image! Booting it may fail.")
+        : "";
+      if (!confirm("Set active boot partition to " + targetLabel + "?" + (autoReboot ? " The ESP32 will reboot immediately." : "") + " Your NVS settings and both firmware banks remain intact." + warnInvalid)) {
         return;
       }
 
@@ -2885,7 +2909,12 @@ export function renderDashboardHtml(): string {
         otaInspectorState.currentSeq = verified.currentSeq;
         otaInspectorState.activeSectorIdx = verified.activeSectorIdx;
         renderOtaInspectorState();
-        otaLog("[Success] Boot partition switched to " + (verified.activeSlot === 1 ? "app1" : "app0") + " (seq " + verified.currentSeq + "). Click 'Reboot & Disconnect' to boot it.");
+        otaLog("[Success] Boot partition set to " + (verified.activeSlot === 1 ? "app1" : "app0") + " (seq " + verified.currentSeq + ").");
+        if (autoReboot) {
+          await rebootAndDisconnectOtaInspector();
+        } else {
+          otaLog("[Info] Click 'Reboot & Disconnect' to boot into " + (verified.activeSlot === 1 ? "app1" : "app0") + ".");
+        }
       } catch (err) {
         const msg = err && err.message ? err.message : String(err);
         setOtaInspectError("Bank switch failed: " + msg);
