@@ -3246,7 +3246,7 @@ export function renderDashboardHtml(): string {
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile + "?v=1.1.12";
+        const fullManifestPath = basePath + manifestFile + "?v=1.1.12-2";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3258,7 +3258,7 @@ export function renderDashboardHtml(): string {
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file + "?v=1.1.12";
+          el.href = basePath + "firmware/" + file + "?v=1.1.12-2";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }

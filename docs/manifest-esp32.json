@@ -8,19 +8,19 @@
       "chipFamily": "ESP32",
       "parts": [
         {
-          "path": "firmware/bootloader.bin?v=1.1.12",
+          "path": "firmware/bootloader.bin?v=1.1.12-2",
           "offset": 4096
         },
         {
-          "path": "firmware/partitions.bin?v=1.1.12",
+          "path": "firmware/partitions.bin?v=1.1.12-2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.1.12",
+          "path": "firmware/boot_app0.bin?v=1.1.12-2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware.bin?v=1.1.12",
+          "path": "firmware/firmware.bin?v=1.1.12-2",
           "offset": 65536
         }
       ]
