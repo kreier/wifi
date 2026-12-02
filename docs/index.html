@@ -1594,6 +1594,7 @@
         <button id="tabBtnWebSerial" class="modal-tab-btn active" onclick="switchFlashTab('webserial')">Web Serial Install</button>
         <button id="tabBtnBinaries" class="modal-tab-btn" onclick="switchFlashTab('binaries')">Direct Downloads &amp; CLI</button>
         <button id="tabBtnGuide" class="modal-tab-btn" onclick="switchFlashTab('guide')">First-Boot Setup</button>
+        <button id="tabBtnInspector" class="modal-tab-btn" onclick="switchFlashTab('inspector')">🔍 Inspect / Switch Bank</button>
       </div>
 
       <div class="modal-body">
@@ -1946,6 +1947,33 @@
             </ul>
           </div>
         </div>
+
+        <!-- Tab 4: USB OTA Bank Inspector & Switcher -->
+        <div id="flashTabInspector" style="display:none;">
+          <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;color:var(--text-muted);line-height:1.45;margin-bottom:0.85rem;">
+            Inspects the partition table, <code>otadata</code> selector, and both firmware banks (<code>app0</code> &amp; <code>app1</code>) over USB via the ESP32 ROM bootloader. Reads only metadata headers without erasing <code>nvs</code> or installed firmware, and lets you switch the active boot bank.
+          </div>
+
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+            <button type="button" id="otaInspectBtn" class="install-action-btn" style="flex:1;min-width:210px;padding:0.65rem 1rem;font-size:0.875rem;" onclick="runOtaBankInspect()">
+              🔍 Connect &amp; Inspect ESP32
+            </button>
+            <button type="button" id="otaRebootBtn" class="admin-btn primary" style="display:none;padding:0.65rem 0.9rem;" onclick="rebootAndDisconnectOtaInspector()">
+              🔄 Reboot &amp; Disconnect
+            </button>
+            <button type="button" id="otaDisconnectBtn" class="admin-btn secondary" style="display:none;padding:0.65rem 0.9rem;" onclick="disconnectOtaInspector()">
+              ✕ Disconnect
+            </button>
+          </div>
+
+          <div id="otaInspectError" style="display:none;padding:0.6rem 0.85rem;border-radius:0.4rem;background:rgba(239,68,68,0.15);border:1px solid var(--danger);color:var(--danger);font-size:0.8rem;margin-bottom:0.75rem;"></div>
+
+          <div id="otaDeviceSummary" style="display:none;background:var(--card-bg, rgba(255,255,255,0.04));border:1px solid var(--card-border);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;margin-bottom:0.85rem;"></div>
+
+          <div id="otaBanksGrid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:0.75rem;margin-bottom:0.85rem;"></div>
+
+          <div id="otaInspectLog" style="display:none;background:#0b1120;border:1px solid var(--card-border);border-radius:0.45rem;padding:0.6rem 0.75rem;font-family:monospace;font-size:0.72rem;color:#94a3b8;max-height:130px;overflow-y:auto;white-space:pre-wrap;line-height:1.4;"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -2250,6 +2278,33 @@
             </div>
           </div>
         </div>
+
+        <!-- Tab 4: USB OTA Bank Inspector & Switcher -->
+        <div id="flashTabInspector" style="display:none;">
+          <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;color:var(--text-muted);line-height:1.45;margin-bottom:0.85rem;">
+            Inspects the partition table, <code>otadata</code> selector, and both firmware banks (<code>app0</code> &amp; <code>app1</code>) over USB via the ESP32 ROM bootloader. Reads only metadata headers without erasing <code>nvs</code> or installed firmware, and lets you switch the active boot bank.
+          </div>
+
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
+            <button type="button" id="otaInspectBtn" class="install-action-btn" style="flex:1;min-width:210px;padding:0.65rem 1rem;font-size:0.875rem;" onclick="runOtaBankInspect()">
+              🔍 Connect &amp; Inspect ESP32
+            </button>
+            <button type="button" id="otaRebootBtn" class="admin-btn primary" style="display:none;padding:0.65rem 0.9rem;" onclick="rebootAndDisconnectOtaInspector()">
+              🔄 Reboot &amp; Disconnect
+            </button>
+            <button type="button" id="otaDisconnectBtn" class="admin-btn secondary" style="display:none;padding:0.65rem 0.9rem;" onclick="disconnectOtaInspector()">
+              ✕ Disconnect
+            </button>
+          </div>
+
+          <div id="otaInspectError" style="display:none;padding:0.6rem 0.85rem;border-radius:0.4rem;background:rgba(239,68,68,0.15);border:1px solid var(--danger);color:var(--danger);font-size:0.8rem;margin-bottom:0.75rem;"></div>
+
+          <div id="otaDeviceSummary" style="display:none;background:var(--card-bg, rgba(255,255,255,0.04));border:1px solid var(--card-border);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;margin-bottom:0.85rem;"></div>
+
+          <div id="otaBanksGrid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:0.75rem;margin-bottom:0.85rem;"></div>
+
+          <div id="otaInspectLog" style="display:none;background:#0b1120;border:1px solid var(--card-border);border-radius:0.45rem;padding:0.6rem 0.75rem;font-family:monospace;font-size:0.72rem;color:#94a3b8;max-height:130px;overflow-y:auto;white-space:pre-wrap;line-height:1.4;"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -2465,6 +2520,9 @@
         modal.classList.remove("active");
         document.body.style.overflow = "";
       }
+      if (typeof disconnectOtaInspector === "function") {
+        disconnectOtaInspector();
+      }
     }
 
     function onModalBackdropClick(e) {
@@ -2481,13 +2539,395 @@
     });
 
     function switchFlashTab(tab) {
-      const tabs = ["webserial", "binaries", "guide"];
+      const tabs = ["webserial", "binaries", "guide", "inspector"];
       tabs.forEach(function(t) {
         const el = document.getElementById("flashTab" + (t.charAt(0).toUpperCase() + t.slice(1)));
         const btn = document.getElementById("tabBtn" + (t.charAt(0).toUpperCase() + t.slice(1)));
         if (el) el.style.display = (t === tab) ? (t === "binaries" ? "flex" : "block") : "none";
         if (btn) btn.classList.toggle("active", t === tab);
       });
+    }
+
+    // =========================================================================
+    // USB Web Serial OTA Bank Inspector & Switcher (esptool-js)
+    // =========================================================================
+    let otaInspectorTransport = null;
+    let otaInspectorLoader = null;
+    let otaInspectorState = null;
+
+    function otaLog(msg) {
+      const logEl = document.getElementById("otaInspectLog");
+      if (!logEl) return;
+      logEl.style.display = "block";
+      logEl.textContent += msg + String.fromCharCode(10);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function setOtaInspectError(msg) {
+      const errEl = document.getElementById("otaInspectError");
+      if (!errEl) return;
+      if (msg) {
+        errEl.innerText = msg;
+        errEl.style.display = "block";
+      } else {
+        errEl.innerText = "";
+        errEl.style.display = "none";
+      }
+    }
+
+    function updateOtaInspectorButtons(connected) {
+      const inspectBtn = document.getElementById("otaInspectBtn");
+      const rebootBtn = document.getElementById("otaRebootBtn");
+      const discBtn = document.getElementById("otaDisconnectBtn");
+      if (inspectBtn) {
+        inspectBtn.disabled = false;
+        inspectBtn.innerText = connected ? "↻ Re-Inspect Connected ESP32" : "🔍 Connect & Inspect ESP32";
+      }
+      if (rebootBtn) rebootBtn.style.display = connected ? "inline-flex" : "none";
+      if (discBtn) discBtn.style.display = connected ? "inline-flex" : "none";
+    }
+
+    async function disconnectOtaInspector() {
+      try {
+        if (otaInspectorTransport) {
+          await otaInspectorTransport.disconnect();
+        }
+      } catch (e) {}
+      otaInspectorTransport = null;
+      otaInspectorLoader = null;
+      updateOtaInspectorButtons(false);
+    }
+
+    async function rebootAndDisconnectOtaInspector() {
+      try {
+        if (otaInspectorLoader) {
+          otaLog("[USB] Resetting ESP32 into active bank...");
+          await otaInspectorLoader.hardReset();
+        }
+      } catch (e) {
+        setOtaInspectError("Hard reset warning: " + (e && e.message ? e.message : String(e)));
+      } finally {
+        await disconnectOtaInspector();
+      }
+    }
+
+    // Matches ESP-IDF esp_rom_crc32_le(0xFFFFFFFF, &seq, 4)
+    function espOtaCrc32(seq) {
+      let crc = 0;
+      for (let i = 0; i < 4; i++) {
+        crc ^= (seq >>> (i * 8)) & 0xFF;
+        for (let j = 0; j < 8; j++) {
+          crc = (crc & 1) ? ((crc >>> 1) ^ 0xEDB88320) : (crc >>> 1);
+        }
+      }
+      return (~crc) >>> 0;
+    }
+
+    function readU32LE(bytes, off) {
+      return (bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24)) >>> 0;
+    }
+
+    function writeU32LE(bytes, off, val) {
+      bytes[off] = val & 0xFF;
+      bytes[off + 1] = (val >>> 8) & 0xFF;
+      bytes[off + 2] = (val >>> 16) & 0xFF;
+      bytes[off + 3] = (val >>> 24) & 0xFF;
+    }
+
+    function parseEspPartitionTable(bytes) {
+      const res = { otadataAddr: 0xe000, app0Addr: 0x10000, app1Addr: 0x1F0000, foundTable: false };
+      if (!bytes || bytes.length < 32) return res;
+      for (let off = 0; off + 32 <= bytes.length; off += 32) {
+        if (bytes[off] !== 0xAA || bytes[off + 1] !== 0x50) break;
+        res.foundTable = true;
+        const pType = bytes[off + 2];
+        const pSub = bytes[off + 3];
+        const pAddr = readU32LE(bytes, off + 4);
+        if (pType === 0x01 && pSub === 0x00) res.otadataAddr = pAddr;
+        if (pType === 0x00 && pSub === 0x10) res.app0Addr = pAddr;
+        if (pType === 0x00 && pSub === 0x11) res.app1Addr = pAddr;
+      }
+      return res;
+    }
+
+    function parseOtaData(bytes) {
+      let best = null;
+      for (let sectorIdx = 0; sectorIdx < 2; sectorIdx++) {
+        const off = sectorIdx * 0x1000;
+        if (!bytes || off + 32 > bytes.length) continue;
+        const seq = readU32LE(bytes, off);
+        const state = readU32LE(bytes, off + 24);
+        const crc = readU32LE(bytes, off + 28);
+        const valid = (seq !== 0xFFFFFFFF && seq !== 0 && crc === espOtaCrc32(seq) && state !== 3 && state !== 4);
+        if (valid && (!best || seq > best.seq)) {
+          best = { seq: seq, state: state, sectorIdx: sectorIdx };
+        }
+      }
+      if (!best) {
+        return { activeSlot: 0, currentSeq: 0, activeSectorIdx: -1, erased: true };
+      }
+      return {
+        activeSlot: (best.seq - 1) % 2,
+        currentSeq: best.seq,
+        activeSectorIdx: best.sectorIdx,
+        erased: false
+      };
+    }
+
+    function decodeAsciiZ(bytes, start, end) {
+      let s = "";
+      for (let i = start; i < end && i < bytes.length; i++) {
+        if (bytes[i] === 0) break;
+        if (bytes[i] >= 32 && bytes[i] <= 126) s += String.fromCharCode(bytes[i]);
+      }
+      return s;
+    }
+
+    function parseAppBankInfo(bytes, label, address, slotIndex) {
+      const info = {
+        slotIndex: slotIndex,
+        label: label,
+        address: address,
+        valid: false,
+        empty: false,
+        fwVersion: "",
+        isKreierWifi: false,
+        compileDate: "",
+        compileTime: "",
+        idfVer: "",
+        projectName: "",
+        shaPrefix: ""
+      };
+      if (!bytes || bytes.length < 0x100) return info;
+
+      let allFF = true;
+      for (let i = 0; i < 64; i++) {
+        if (bytes[i] !== 0xFF) { allFF = false; break; }
+      }
+      if (allFF) {
+        info.empty = true;
+        return info;
+      }
+
+      const imgMagic = bytes[0];
+      const appDescMagic = readU32LE(bytes, 0x20);
+      if (imgMagic !== 0xE9 || appDescMagic !== 0xABCD5432) {
+        return info;
+      }
+
+      info.valid = true;
+      info.projectName = decodeAsciiZ(bytes, 0x50, 0x70);
+      info.compileTime = decodeAsciiZ(bytes, 0x70, 0x80);
+      info.compileDate = decodeAsciiZ(bytes, 0x80, 0x90);
+      info.idfVer = decodeAsciiZ(bytes, 0x90, 0xB0);
+
+      let sha = "";
+      for (let i = 0xB0; i < 0xB8; i++) {
+        sha += bytes[i].toString(16).padStart(2, "0");
+      }
+      info.shaPrefix = sha;
+
+      let rawStr = "";
+      for (let i = 0; i < bytes.length; i++) {
+        rawStr += String.fromCharCode(bytes[i]);
+      }
+      if (rawStr.indexOf("kreier/wifi Unified Firmware") !== -1) {
+        info.isKreierWifi = true;
+      }
+      const verRe = new RegExp("\\x00(1\\.\\d+\\.\\d+(?:-[a-zA-Z0-9.]+)?)\\x00");
+      const m = verRe.exec(rawStr);
+      if (m && m[1]) {
+        info.fwVersion = m[1];
+      }
+      return info;
+    }
+
+    function renderOtaInspectorState() {
+      const sumEl = document.getElementById("otaDeviceSummary");
+      const gridEl = document.getElementById("otaBanksGrid");
+      if (!sumEl || !gridEl || !otaInspectorState) return;
+
+      const st = otaInspectorState;
+      const activeLabel = st.activeSlot === 1 ? "app1 (ota_1)" : "app0 (ota_0)";
+      sumEl.style.display = "block";
+      sumEl.innerHTML =
+        '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;align-items:center;">' +
+          '<div><strong>Chip:</strong> <span style="color:var(--primary);">' + escapeHtml(st.chip) + '</span></div>' +
+          '<div><strong>Boot Target:</strong> <span style="color:#10b981;font-weight:700;">' + activeLabel + '</span> <span style="color:var(--text-muted);font-family:monospace;">(seq ' + st.currentSeq + ')</span></div>' +
+        '</div>' +
+        '<div style="margin-top:0.35rem;font-size:0.74rem;color:var(--text-muted);font-family:monospace;">' +
+          'otadata: 0x' + st.otadataAddr.toString(16) + ' | app0: 0x' + st.app0Addr.toString(16) + ' | app1: 0x' + st.app1Addr.toString(16) +
+        '</div>';
+
+      gridEl.innerHTML = st.banks.map(function(b) {
+        const isActive = (b.slotIndex === st.activeSlot);
+        const borderCol = isActive ? "#10b981" : "var(--card-border)";
+        const bgCol = isActive ? "rgba(16,185,129,0.06)" : "var(--card-bg, rgba(255,255,255,0.03))";
+        const badge = isActive
+          ? '<span style="font-size:0.68rem;font-weight:700;padding:0.15rem 0.45rem;border-radius:999px;background:rgba(16,185,129,0.18);color:#10b981;">● ACTIVE BOOT</span>'
+          : '<span style="font-size:0.68rem;font-weight:600;padding:0.15rem 0.45rem;border-radius:999px;background:rgba(148,163,184,0.16);color:var(--text-muted);">STANDBY</span>';
+
+        let bodyHtml = "";
+        if (b.valid) {
+          const fwTitle = b.fwVersion
+            ? ('kreier/wifi v' + escapeHtml(b.fwVersion))
+            : (b.isKreierWifi ? "kreier/wifi (version unknown)" : escapeHtml(b.projectName || "Valid ESP32 Image"));
+          bodyHtml =
+            '<div style="font-weight:700;font-size:0.95rem;color:var(--text-main);margin:0.45rem 0 0.25rem 0;">' + fwTitle + '</div>' +
+            '<div style="font-size:0.74rem;color:var(--text-muted);line-height:1.5;font-family:monospace;">' +
+              'Built: ' + escapeHtml(b.compileDate + " " + b.compileTime) + '<br/>' +
+              'IDF: ' + escapeHtml(b.idfVer || "--") + ' | SHA: ' + escapeHtml(b.shaPrefix || "--") +
+            '</div>';
+        } else if (b.empty) {
+          bodyHtml = '<div style="font-size:0.82rem;color:var(--text-muted);margin-top:0.5rem;">Empty / Erased (no OTA firmware written to this bank yet)</div>';
+        } else {
+          bodyHtml = '<div style="font-size:0.82rem;color:#f59e0b;margin-top:0.5rem;">No valid ESP32 app image found at 0x' + b.address.toString(16) + '</div>';
+        }
+
+        let actionHtml = "";
+        if (!isActive && b.valid) {
+          actionHtml =
+            '<button type="button" class="admin-btn primary" style="margin-top:0.75rem;width:100%;padding:0.45rem 0.75rem;font-size:0.8rem;" onclick="switchOtaBank(' + b.slotIndex + ')">' +
+              '🔁 Switch Boot to ' + escapeHtml(b.label) +
+            '</button>';
+        }
+
+        return '<div style="border:1.5px solid ' + borderCol + ';background:' + bgCol + ';border-radius:0.5rem;padding:0.85rem;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.4rem;">' +
+            '<strong style="font-family:monospace;font-size:0.9rem;">' + escapeHtml(b.label) + ' <span style="font-weight:normal;font-size:0.75rem;color:var(--text-muted);">(0x' + b.address.toString(16) + ')</span></strong>' +
+            badge +
+          '</div>' +
+          bodyHtml +
+          actionHtml +
+        '</div>';
+      }).join("");
+    }
+
+    async function runOtaBankInspect() {
+      setOtaInspectError("");
+      if (!("serial" in navigator)) {
+        setOtaInspectError("Web Serial API is not supported in this browser. Use Chrome, Edge, Brave, or Opera on desktop.");
+        return;
+      }
+
+      const inspectBtn = document.getElementById("otaInspectBtn");
+      const logEl = document.getElementById("otaInspectLog");
+      if (logEl) { logEl.textContent = ""; logEl.style.display = "block"; }
+      if (inspectBtn) {
+        inspectBtn.disabled = true;
+        inspectBtn.innerText = "Connecting...";
+      }
+
+      try {
+        if (!otaInspectorLoader || !otaInspectorTransport) {
+          otaLog("[USB] Loading esptool-js...");
+          const esptool = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.4.5/bundle.js");
+          const port = await navigator.serial.requestPort();
+          otaInspectorTransport = new esptool.Transport(port, true);
+          const term = {
+            clean: function() {},
+            writeLine: function(data) { if (data && String(data).trim()) otaLog(String(data).trim()); },
+            write: function() {}
+          };
+          otaInspectorLoader = new esptool.ESPLoader({
+            transport: otaInspectorTransport,
+            baudrate: 115200,
+            romBaudrate: 115200,
+            terminal: term
+          });
+          otaLog("[USB] Syncing with ESP32 ROM bootloader...");
+          await otaInspectorLoader.main("default_reset");
+        }
+
+        const chipName = (otaInspectorLoader.chip && otaInspectorLoader.chip.CHIP_NAME) || otaInspectorLoader.chipName || "ESP32";
+        otaLog("[USB] Connected to " + chipName + ". Reading partition table (0x8000)...");
+        const partBytes = await otaInspectorLoader.readFlash(0x8000, 0x1000);
+        const parts = parseEspPartitionTable(partBytes);
+        otaLog("[USB] Partitions: otadata=0x" + parts.otadataAddr.toString(16) + ", app0=0x" + parts.app0Addr.toString(16) + ", app1=0x" + parts.app1Addr.toString(16));
+
+        otaLog("[USB] Reading otadata (0x" + parts.otadataAddr.toString(16) + ")...");
+        const otaBytes = await otaInspectorLoader.readFlash(parts.otadataAddr, 0x2000);
+        const otaInfo = parseOtaData(otaBytes);
+
+        otaLog("[USB] Reading app0 header & version (0x" + parts.app0Addr.toString(16) + ")...");
+        const app0Bytes = await otaInspectorLoader.readFlash(parts.app0Addr, 0x6000);
+        const app0Info = parseAppBankInfo(app0Bytes, "app0", parts.app0Addr, 0);
+
+        otaLog("[USB] Reading app1 header & version (0x" + parts.app1Addr.toString(16) + ")...");
+        const app1Bytes = await otaInspectorLoader.readFlash(parts.app1Addr, 0x6000);
+        const app1Info = parseAppBankInfo(app1Bytes, "app1", parts.app1Addr, 1);
+
+        otaInspectorState = {
+          chip: chipName,
+          otadataAddr: parts.otadataAddr,
+          app0Addr: parts.app0Addr,
+          app1Addr: parts.app1Addr,
+          activeSlot: otaInfo.activeSlot,
+          currentSeq: otaInfo.currentSeq,
+          activeSectorIdx: otaInfo.activeSectorIdx,
+          banks: [app0Info, app1Info]
+        };
+
+        renderOtaInspectorState();
+        updateOtaInspectorButtons(true);
+        otaLog("[Done] Inspection complete. Active boot bank: " + (otaInfo.activeSlot === 1 ? "app1" : "app0"));
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        setOtaInspectError("Inspection failed: " + msg);
+        otaLog("[Error] " + msg);
+        await disconnectOtaInspector();
+      }
+    }
+
+    async function switchOtaBank(targetSlot) {
+      if (!otaInspectorLoader || !otaInspectorState) return;
+      const targetLabel = targetSlot === 1 ? "app1" : "app0";
+      if (!confirm("Switch active boot partition to " + targetLabel + "? Your NVS settings and both firmware banks remain intact.")) {
+        return;
+      }
+
+      setOtaInspectError("");
+      try {
+        let nextSeq = Math.max(1, (otaInspectorState.currentSeq || 0) + 1);
+        if ((nextSeq - 1) % 2 !== targetSlot) {
+          nextSeq += 1;
+        }
+        const targetSectorIdx = (otaInspectorState.activeSectorIdx === 0) ? 1 : 0;
+        const targetAddr = otaInspectorState.otadataAddr + targetSectorIdx * 0x1000;
+
+        const sector = new Uint8Array(0x1000);
+        sector.fill(0xFF);
+        writeU32LE(sector, 0, nextSeq);
+        writeU32LE(sector, 24, 0xFFFFFFFF);
+        writeU32LE(sector, 28, espOtaCrc32(nextSeq));
+
+        let binStr = "";
+        for (let i = 0; i < sector.length; i++) {
+          binStr += String.fromCharCode(sector[i]);
+        }
+
+        otaLog("[Switch] Writing otadata sector " + targetSectorIdx + " (0x" + targetAddr.toString(16) + ") with ota_seq=" + nextSeq + " -> " + targetLabel + "...");
+        await otaInspectorLoader.writeFlash({
+          fileArray: [{ data: binStr, address: targetAddr }],
+          flashSize: "keep",
+          flashMode: "keep",
+          flashFreq: "keep",
+          eraseAll: false,
+          compress: true
+        });
+
+        const verifyBytes = await otaInspectorLoader.readFlash(otaInspectorState.otadataAddr, 0x2000);
+        const verified = parseOtaData(verifyBytes);
+        otaInspectorState.activeSlot = verified.activeSlot;
+        otaInspectorState.currentSeq = verified.currentSeq;
+        otaInspectorState.activeSectorIdx = verified.activeSectorIdx;
+        renderOtaInspectorState();
+        otaLog("[Success] Boot partition switched to " + (verified.activeSlot === 1 ? "app1" : "app0") + " (seq " + verified.currentSeq + "). Click 'Reboot & Disconnect' to boot it.");
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        setOtaInspectError("Bank switch failed: " + msg);
+        otaLog("[Error] " + msg);
+      }
     }
 
     function checkSerialSupport() {

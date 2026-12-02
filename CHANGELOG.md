@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.12] - 2026-12-02
 
 ### Added & Enhanced (Encrypted Remote Station Configuration & Fleet Admin)
+- **USB Web Serial OTA Bank Inspector & Switcher (`frontend.ts`)**:
+  - Added an **Inspect / Switch Bank** tab inside the Web Firmware Installer modal using Web Serial and `esptool-js`.
+  - Reads the ESP32 partition table, `otadata` boot selector (`0xe000`), and headers/version strings from both `app0` and `app1` without erasing `nvs` or firmware, displaying which `kreier/wifi` version is installed in each bank and allowing one-click boot bank switching.
 - **End-to-End Encrypted Remote Station Configuration (`crypto.ts`, `station_config.ts`, `config_crypto.h`)**:
   - Derived a per-station 256-bit AES-GCM key (`SHA-256("kreier-wifi-config-v1:" + device_token)`) from the existing exchanged device token so monitored Wi-Fi SSIDs, passwords, and station metadata are never transmitted or stored in plaintext in D1.
   - Added `/api/station/config` (`GET` pending encrypted config, `POST` encrypted report/ack) and piggybacked `config_changed` / `config_report_needed` flags on the `POST /data` telemetry response for zero-overhead polling.
