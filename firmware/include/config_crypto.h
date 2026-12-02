@@ -10,16 +10,16 @@
 #include <esp_system.h>
 #endif
 
-#if __has_include(<psa/crypto.h>)
-#define WIFI_CONFIG_USE_PSA_CRYPTO 1
-#include <psa/crypto.h>
-#elif __has_include(<mbedtls/gcm.h>)
+#if __has_include(<mbedtls/gcm.h>)
 #define WIFI_CONFIG_USE_MBEDTLS_LEGACY 1
 #include <mbedtls/version.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/sha256.h>
+#elif __has_include(<psa/crypto.h>)
+#define WIFI_CONFIG_USE_PSA_CRYPTO 1
+#include <psa/crypto.h>
 #else
-#error "No supported AES-GCM crypto backend found (expected psa/crypto.h or mbedtls/gcm.h)"
+#error "No supported AES-GCM crypto backend found (expected mbedtls/gcm.h or psa/crypto.h)"
 #endif
 
 class ConfigCrypto {

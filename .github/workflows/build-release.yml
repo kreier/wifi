@@ -51,6 +51,14 @@ jobs:
           pio run -e esp32s3 | tee ../pio_build_esp32s3.log
           pio run -e esp32c5 | tee ../pio_build_esp32c5.log || true
           cd ..
+          for bin in firmware/.pio/build/*/firmware.bin; do
+            SIZE=$(stat -c%s "$bin")
+            echo "[SizeCheck] $bin = $SIZE / 1966080 bytes"
+            if [ "$SIZE" -gt 1966080 ]; then
+              echo "::error::Firmware $bin ($SIZE bytes) exceeds 0x1E0000 (1966080 bytes) OTA partition!"
+              exit 1
+            fi
+          done
 
       - name: Stage Artifacts & Compute Checksums
         run: |
