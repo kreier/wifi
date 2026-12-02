@@ -2,12 +2,25 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <vector>
+
+#if __has_include(<esp_random.h>)
+#include <esp_random.h>
+#else
 #include <esp_system.h>
+#endif
+
+#if __has_include(<psa/crypto.h>)
+#define WIFI_CONFIG_USE_PSA_CRYPTO 1
+#include <psa/crypto.h>
+#elif __has_include(<mbedtls/gcm.h>)
+#define WIFI_CONFIG_USE_MBEDTLS_LEGACY 1
 #include <mbedtls/version.h>
 #include <mbedtls/gcm.h>
 #include <mbedtls/sha256.h>
-#include <mbedtls/base64.h>
-#include <vector>
+#else
+#error "No supported AES-GCM crypto backend found (expected psa/crypto.h or mbedtls/gcm.h)"
+#endif
 
 class ConfigCrypto {
 public:
@@ -16,52 +29,78 @@ public:
 
     static bool deriveKey(const String &deviceToken, uint8_t outKey[32]) {
         String material = String("kreier-wifi-config-v1:") + deviceToken;
-        const unsigned char *buf = reinterpret_cast<const unsigned char *>(material.c_str());
+        const uint8_t *buf = reinterpret_cast<const uint8_t *>(material.c_str());
         size_t len = material.length();
+#if defined(WIFI_CONFIG_USE_PSA_CRYPTO)
+        if (psa_crypto_init() != PSA_SUCCESS) {
+            return false;
+        }
+        size_t hashLen = 0;
+        return psa_hash_compute(PSA_ALG_SHA_256, buf, len, outKey, 32, &hashLen) == PSA_SUCCESS && hashLen == 32;
+#else
 #if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
         return mbedtls_sha256(buf, len, outKey, 0) == 0;
 #else
         return mbedtls_sha256_ret(buf, len, outKey, 0) == 0;
 #endif
+#endif
     }
 
     static bool base64Encode(const uint8_t *in, size_t inLen, String &outB64) {
-        size_t outLen = 0;
-        mbedtls_base64_encode(nullptr, 0, &outLen, in, inLen);
-        if (outLen == 0) {
-            outB64 = "";
-            return inLen == 0;
+        static const char kB64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        outB64 = "";
+        if (inLen == 0) return true;
+        outB64.reserve(((inLen + 2) / 3) * 4);
+        size_t i = 0;
+        while (i < inLen) {
+            uint32_t octetA = i < inLen ? in[i++] : 0;
+            uint32_t octetB = i < inLen ? in[i++] : 0;
+            uint32_t octetC = i < inLen ? in[i++] : 0;
+            uint32_t triple = (octetA << 16) | (octetB << 8) | octetC;
+            outB64 += kB64[(triple >> 18) & 0x3F];
+            outB64 += kB64[(triple >> 12) & 0x3F];
+            outB64 += kB64[(triple >> 6) & 0x3F];
+            outB64 += kB64[triple & 0x3F];
         }
-        std::vector<unsigned char> buf(outLen + 1, 0);
-        size_t written = 0;
-        if (mbedtls_base64_encode(buf.data(), buf.size(), &written, in, inLen) != 0) {
-            return false;
+        size_t mod = inLen % 3;
+        if (mod == 1) {
+            outB64.setCharAt(outB64.length() - 2, '=');
+            outB64.setCharAt(outB64.length() - 1, '=');
+        } else if (mod == 2) {
+            outB64.setCharAt(outB64.length() - 1, '=');
         }
-        buf[written] = '\0';
-        outB64 = String(reinterpret_cast<const char *>(buf.data()));
         return true;
     }
 
+    static int8_t b64Val(char c) {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    }
+
     static bool base64Decode(const char *inB64, std::vector<uint8_t> &outBytes) {
+        outBytes.clear();
         if (!inB64) return false;
         size_t inLen = strlen(inB64);
-        if (inLen == 0) {
-            outBytes.clear();
-            return true;
+        if (inLen == 0) return true;
+        outBytes.reserve((inLen / 4) * 3);
+        uint32_t val = 0;
+        int valb = -8;
+        for (size_t i = 0; i < inLen; i++) {
+            char c = inB64[i];
+            if (c == '=' || c == '\r' || c == '\n' || c == ' ') continue;
+            int8_t d = b64Val(c);
+            if (d < 0) return false;
+            val = (val << 6) | (uint32_t)d;
+            valb += 6;
+            if (valb >= 0) {
+                outBytes.push_back((uint8_t)((val >> valb) & 0xFF));
+                valb -= 8;
+            }
         }
-        size_t outLen = 0;
-        int ret = mbedtls_base64_decode(nullptr, 0, &outLen,
-                                        reinterpret_cast<const unsigned char *>(inB64), inLen);
-        if (ret != MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL && ret != 0) {
-            return false;
-        }
-        outBytes.assign(outLen + 1, 0);
-        size_t written = 0;
-        if (mbedtls_base64_decode(outBytes.data(), outBytes.size(), &written,
-                                  reinterpret_cast<const unsigned char *>(inB64), inLen) != 0) {
-            return false;
-        }
-        outBytes.resize(written);
         return true;
     }
 
@@ -76,13 +115,53 @@ public:
         esp_fill_random(iv, GCM_IV_LEN);
 
         size_t ptLen = plaintext.length();
+        bool ok = false;
+        String ivB64, ctB64, tagB64;
+
+#if defined(WIFI_CONFIG_USE_PSA_CRYPTO)
+        psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+        psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT);
+        psa_set_key_algorithm(&attr, PSA_ALG_GCM);
+        psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+        psa_set_key_bits(&attr, 256);
+
+        psa_key_id_t keyId = 0;
+        if (psa_import_key(&attr, key, 32, &keyId) == PSA_SUCCESS) {
+            size_t bufSize = PSA_AEAD_ENCRYPT_OUTPUT_SIZE(PSA_KEY_TYPE_AES, PSA_ALG_GCM, ptLen);
+            std::vector<uint8_t> ctAndTag(bufSize, 0);
+            size_t outLen = 0;
+            psa_status_t st = psa_aead_encrypt(
+                keyId,
+                PSA_ALG_GCM,
+                iv,
+                GCM_IV_LEN,
+                nullptr,
+                0,
+                reinterpret_cast<const uint8_t *>(plaintext.c_str()),
+                ptLen,
+                ctAndTag.data(),
+                ctAndTag.size(),
+                &outLen
+            );
+            psa_destroy_key(keyId);
+            if (st == PSA_SUCCESS && outLen == ptLen + GCM_TAG_LEN) {
+                if (base64Encode(iv, GCM_IV_LEN, ivB64) &&
+                    base64Encode(ctAndTag.data(), ptLen, ctB64) &&
+                    base64Encode(ctAndTag.data() + ptLen, GCM_TAG_LEN, tagB64)) {
+                    outEnvelope["alg"] = "AES-256-GCM";
+                    outEnvelope["iv"] = ivB64;
+                    outEnvelope["ct"] = ctB64;
+                    outEnvelope["tag"] = tagB64;
+                    ok = true;
+                }
+            }
+        }
+#else
         std::vector<uint8_t> ct(ptLen > 0 ? ptLen : 1, 0);
         uint8_t tag[GCM_TAG_LEN];
 
         mbedtls_gcm_context gcm;
         mbedtls_gcm_init(&gcm);
-        bool ok = false;
-
         if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0) {
             int ret = mbedtls_gcm_crypt_and_tag(
                 &gcm,
@@ -98,7 +177,6 @@ public:
                 tag
             );
             if (ret == 0) {
-                String ivB64, ctB64, tagB64;
                 if (base64Encode(iv, GCM_IV_LEN, ivB64) &&
                     base64Encode(ct.data(), ptLen, ctB64) &&
                     base64Encode(tag, GCM_TAG_LEN, tagB64)) {
@@ -110,8 +188,9 @@ public:
                 }
             }
         }
-
         mbedtls_gcm_free(&gcm);
+#endif
+
         memset(key, 0, sizeof(key));
         return ok;
     }
@@ -141,10 +220,47 @@ public:
         }
 
         std::vector<uint8_t> pt(ct.size() + 1, 0);
-        mbedtls_gcm_context gcm;
-        mbedtls_gcm_init(&gcm);
         bool ok = false;
 
+#if defined(WIFI_CONFIG_USE_PSA_CRYPTO)
+        psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+        psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DECRYPT);
+        psa_set_key_algorithm(&attr, PSA_ALG_GCM);
+        psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+        psa_set_key_bits(&attr, 256);
+
+        psa_key_id_t keyId = 0;
+        if (psa_import_key(&attr, key, 32, &keyId) == PSA_SUCCESS) {
+            std::vector<uint8_t> ctAndTag(ct.size() + GCM_TAG_LEN);
+            if (!ct.empty()) {
+                memcpy(ctAndTag.data(), ct.data(), ct.size());
+            }
+            memcpy(ctAndTag.data() + ct.size(), tag.data(), GCM_TAG_LEN);
+
+            size_t outLen = 0;
+            psa_status_t st = psa_aead_decrypt(
+                keyId,
+                PSA_ALG_GCM,
+                iv.data(),
+                GCM_IV_LEN,
+                nullptr,
+                0,
+                ctAndTag.data(),
+                ctAndTag.size(),
+                pt.data(),
+                ct.size() > 0 ? ct.size() : 1,
+                &outLen
+            );
+            psa_destroy_key(keyId);
+            if (st == PSA_SUCCESS) {
+                pt[outLen] = '\0';
+                outPlaintext = String(reinterpret_cast<const char *>(pt.data()));
+                ok = true;
+            }
+        }
+#else
+        mbedtls_gcm_context gcm;
+        mbedtls_gcm_init(&gcm);
         if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) == 0) {
             int ret = mbedtls_gcm_auth_decrypt(
                 &gcm,
@@ -164,8 +280,9 @@ public:
                 ok = true;
             }
         }
-
         mbedtls_gcm_free(&gcm);
+#endif
+
         memset(key, 0, sizeof(key));
         return ok;
     }

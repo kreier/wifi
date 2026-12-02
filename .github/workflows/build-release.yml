@@ -44,6 +44,7 @@ jobs:
 
       - name: Build Unified ESP32 Firmware (ESP32, ESP32-C3, ESP32-S3, ESP32-C5)
         run: |
+          set -o pipefail
           cd firmware
           pio run -e esp32dev | tee ../pio_build_esp32.log
           pio run -e esp32c3 | tee ../pio_build_esp32c3.log

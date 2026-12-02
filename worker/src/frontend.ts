@@ -2530,7 +2530,11 @@ export function renderDashboardHtml(): string {
       try {
         if (otaInspectorLoader) {
           otaLog("[USB] Resetting ESP32 into active bank...");
-          await otaInspectorLoader.hardReset();
+          if (typeof otaInspectorLoader.after === "function") {
+            await otaInspectorLoader.after("hard_reset");
+          } else if (typeof otaInspectorLoader.hardReset === "function") {
+            await otaInspectorLoader.hardReset();
+          }
         }
       } catch (e) {
         setOtaInspectError("Hard reset warning: " + (e && e.message ? e.message : String(e)));
@@ -2751,14 +2755,21 @@ export function renderDashboardHtml(): string {
           await disconnectSerialMonitor();
         }
         if (!otaInspectorLoader || !otaInspectorTransport) {
-          otaLog("[USB] Loading esptool-js...");
-          const esptool = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.4.5/bundle.js");
+          otaLog("[USB] Loading esptool-js v0.7.1...");
+          const esptool = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.7.1/bundle.js");
           const port = await navigator.serial.requestPort();
-          otaInspectorTransport = new esptool.Transport(port, true);
+          otaInspectorTransport = new esptool.Transport(port, false);
           const term = {
             clean: function() {},
             writeLine: function(data) { if (data && String(data).trim()) otaLog(String(data).trim()); },
-            write: function() {}
+            write: function(data) {
+              const el = document.getElementById("otaInspectLog");
+              if (el && data) {
+                el.style.display = "block";
+                el.textContent += String(data);
+                el.scrollTop = el.scrollHeight;
+              }
+            }
           };
           otaInspectorLoader = new esptool.ESPLoader({
             transport: otaInspectorTransport,
@@ -2766,7 +2777,7 @@ export function renderDashboardHtml(): string {
             romBaudrate: 115200,
             terminal: term
           });
-          otaLog("[USB] Syncing with ESP32 ROM bootloader...");
+          otaLog("[USB] Syncing with ESP32 ROM bootloader (if it pauses, briefly hold BOOT/IO0)...");
           await otaInspectorLoader.main("default_reset");
         }
 
@@ -2832,14 +2843,9 @@ export function renderDashboardHtml(): string {
         writeU32LE(sector, 24, 0xFFFFFFFF);
         writeU32LE(sector, 28, espOtaCrc32(nextSeq));
 
-        let binStr = "";
-        for (let i = 0; i < sector.length; i++) {
-          binStr += String.fromCharCode(sector[i]);
-        }
-
         otaLog("[Switch] Writing otadata sector " + targetSectorIdx + " (0x" + targetAddr.toString(16) + ") with ota_seq=" + nextSeq + " -> " + targetLabel + "...");
         await otaInspectorLoader.writeFlash({
-          fileArray: [{ data: binStr, address: targetAddr }],
+          fileArray: [{ data: sector, address: targetAddr }],
           flashSize: "keep",
           flashMode: "keep",
           flashFreq: "keep",
