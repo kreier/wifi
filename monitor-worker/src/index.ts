@@ -90,6 +90,19 @@ async function fetchD1DailyMetrics(
               rowsRead
               rowsWritten
             }
+          }
+          d1StorageAdaptiveGroups(
+            limit: 100
+            filter: {
+              databaseId: $dbId
+              date_geq: $startDate
+              date_leq: $endDate
+            }
+            orderBy: [date_ASC]
+          ) {
+            dimensions {
+              date
+            }
             max {
               databaseSizeBytes
             }
@@ -126,15 +139,28 @@ async function fetchD1DailyMetrics(
     throw new Error(`Cloudflare GraphQL errors: ${JSON.stringify(json.errors)}`);
   }
 
-  const groups = json?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups || [];
-  return groups.map((g: any) => ({
-    date: String(g?.dimensions?.date || ""),
-    rowsRead: Number(g?.sum?.rowsRead || 0),
-    rowsWritten: Number(g?.sum?.rowsWritten || 0),
-    readQueries: Number(g?.sum?.readQueries || 0),
-    writeQueries: Number(g?.sum?.writeQueries || 0),
-    databaseSizeBytes: g?.max?.databaseSizeBytes != null ? Number(g.max.databaseSizeBytes) : null
-  })).filter((r: any) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  const acct = json?.data?.viewer?.accounts?.[0];
+  const groups = acct?.d1AnalyticsAdaptiveGroups || [];
+  const storageGroups = acct?.d1StorageAdaptiveGroups || [];
+  const sizeByDate = new Map<string, number>();
+  for (const s of storageGroups) {
+    const dt = String(s?.dimensions?.date || "");
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dt) && s?.max?.databaseSizeBytes != null) {
+      sizeByDate.set(dt, Number(s.max.databaseSizeBytes));
+    }
+  }
+
+  return groups.map((g: any) => {
+    const date = String(g?.dimensions?.date || "");
+    return {
+      date,
+      rowsRead: Number(g?.sum?.rowsRead || 0),
+      rowsWritten: Number(g?.sum?.rowsWritten || 0),
+      readQueries: Number(g?.sum?.readQueries || 0),
+      writeQueries: Number(g?.sum?.writeQueries || 0),
+      databaseSizeBytes: sizeByDate.has(date) ? sizeByDate.get(date)! : null
+    };
+  }).filter((r: any) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
 }
 
 async function ensureTableExists(env: Env): Promise<void> {
