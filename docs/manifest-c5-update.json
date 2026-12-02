@@ -1,6 +1,6 @@
 {
   "name": "Wi-Fi Monitor - ESP32-C5 (Update)",
-  "version": "1.1.12",
+  "version": "1.1.13",
   "funding_url": "https://github.com/kreier/wifi",
   "new_install_skip_erase": true,
   "builds": [
@@ -8,19 +8,19 @@
       "chipFamily": "ESP32-C5",
       "parts": [
         {
-          "path": "firmware/bootloader-c5.bin?v=1.1.12-2",
+          "path": "firmware/bootloader-c5.bin?v=1.1.13",
           "offset": 0
         },
         {
-          "path": "firmware/partitions-c5.bin?v=1.1.12-2",
+          "path": "firmware/partitions-c5.bin?v=1.1.13",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.1.12-2",
+          "path": "firmware/boot_app0.bin?v=1.1.13",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-c5.bin?v=1.1.12-2",
+          "path": "firmware/firmware-c5.bin?v=1.1.13",
           "offset": 65536
         }
       ]

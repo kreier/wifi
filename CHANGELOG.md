@@ -15,6 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.13] - 2026-12-02
+
+### Fixed (ESP32 Heap Safety, TLS Upload Reliability & USB Inspector)
+- **Eliminated TLS Heap Exhaustion (`HTTP -1`) on Large Telemetry Payloads (`app_main.h`, `api_client.h`)**:
+  - Moved scan vectors into `CycleTelemetry` via `std::move` and released RAM accumulators (`clearRamAccumulators()`) *before* opening HTTPS/TLS connections, freeing ~15–25 KB of contiguous heap ahead of mbedTLS buffer allocation.
+  - Split cycle uploads into compact sequential POSTs (core measurements/channels/BLE, Wi-Fi survey, and daily diagnostics separately) with `http.setReuse(false)` so individual payloads stay well below the 16 KB TLS record size even in dense RF environments.
+  - Replaced misleading `(no internet access)` failure logs with live `freeHeap` and `maxAlloc` telemetry diagnostics on upload errors.
+- **USB Inspect Device Boot Partition Selector & Protocol Sync (`frontend.ts`)**:
+  - Added an explicit **Boot Partition** dropdown (`app0` / `app1`) with **Set Boot** and **Set & Reboot** buttons inside **Inspect Device → OTA Banks & Firmware**.
+  - Added `safeReadFlash()` to consume the ESP32 stub flasher's trailing 16-byte MD5 SLIP packet after every `readFlash()`, preventing stream desync errors on multi-bank inspections.
+- **Web Flasher Cache-Busting (`index.ts`, `ota.ts`, `frontend.ts`)**:
+  - Added `?v=<version>` query parameters to all manifest and firmware download URLs and disabled sticky caching on unversioned/fallback endpoints.
+- **CI OTA Partition Size Guard (`build-release.yml`)**:
+  - Added a hard `<= 1,966,080` byte (`0x1E0000`) check on every compiled `firmware.bin` so oversized images cannot be released.
+
+---
+
 ## [1.1.12] - 2026-12-02
 
 ### Added & Enhanced (Encrypted Remote Station Configuration & Fleet Admin)

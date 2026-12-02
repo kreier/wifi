@@ -43,9 +43,8 @@ export default {
       }
 
       // 4. Web Flasher Manifests & Firmware Assets
-      const fwVer = env.STABLE_VERSION || "1.1.12";
-      const fwCacheTag = `${fwVer}-2`;
-      const fwPath = (name: string) => `firmware/${name}?v=${encodeURIComponent(fwCacheTag)}`;
+      const fwVer = env.STABLE_VERSION || "1.1.13";
+      const fwPath = (name: string) => `firmware/${name}?v=${encodeURIComponent(fwVer)}`;
       const manifestHeaders = {
         "Content-Type": "application/json; charset=utf-8",
         "Access-Control-Allow-Origin": "*",

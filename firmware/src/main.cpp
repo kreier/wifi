@@ -1,6 +1,6 @@
 // kreier/wifi - ESP32 Wi-Fi Monitoring Node
 // PlatformIO Entry Point
-// Version: 1.1.12
+// Version: 1.1.13
 
 #include <Arduino.h>
 #include "app_main.h"

@@ -247,19 +247,19 @@ public:
         // Record cycle into 30-minute revolving slot in ChannelHistory buffer (kept in RAM; written to flash only if offline)
         ChannelHistory::instance().recordCycle(_ramChan, _ramBt.ble_unique_devices, _ramBt.ble_random_macs, _ramBt.classic_total, batteryMv, currentEpoch);
 
-        // Package cycle telemetry
+        // Package cycle telemetry (move vectors & free RAM accumulators before TLS handshake!)
         CycleTelemetry cycle;
         cycle.station_id = _config.station_id;
         cycle.timestamp = currentEpoch;
         cycle.scan_duration_ms = _ramScanDurationMs;
         cycle.battery_mv = batteryMv;
         cycle.board_type = _config.hw.board_name;
-        cycle.measurements = measurements;
-        cycle.survey = _ramSurvey;
+        cycle.measurements = std::move(measurements);
+        cycle.survey = std::move(_ramSurvey);
         cycle.has_diagnostics = !dailyDiags.empty();
-        cycle.diagnostics = dailyDiags;
+        cycle.diagnostics = std::move(dailyDiags);
         cycle.has_channel_utilization = !_ramChan.empty();
-        cycle.channel_utilization = _ramChan;
+        cycle.channel_utilization = std::move(_ramChan);
 
         // Bluetooth telemetry
         cycle.has_bluetooth = true;
@@ -274,27 +274,30 @@ public:
         cycle.bluetooth.ble_wearables = _ramBt.ble_wearables;
         cycle.bluetooth.ble_audio = _ramBt.ble_audio;
         cycle.bluetooth.ble_other = _ramBt.ble_other;
-        for (const auto &bd : _ramBt.ble_devices) {
+        for (auto &bd : _ramBt.ble_devices) {
             BleDeviceTelemetry dt;
-            dt.address = bd.address;
-            dt.addr_type = bd.addr_type;
-            dt.name = bd.name;
-            dt.vendor = bd.vendor;
-            dt.category = bd.category;
+            dt.address = std::move(bd.address);
+            dt.addr_type = std::move(bd.addr_type);
+            dt.name = std::move(bd.name);
+            dt.vendor = std::move(bd.vendor);
+            dt.category = std::move(bd.category);
             dt.rssi = bd.rssi;
-            dt.fingerprint = bd.fingerprint;
-            cycle.bluetooth.ble_devices.push_back(dt);
+            dt.fingerprint = std::move(bd.fingerprint);
+            cycle.bluetooth.ble_devices.push_back(std::move(dt));
         }
         cycle.bluetooth.classic_total = _ramBt.classic_total;
-        for (const auto &cd : _ramBt.classic_devices) {
+        for (auto &cd : _ramBt.classic_devices) {
             ClassicBtDeviceTelemetry ct;
-            ct.address = cd.address;
-            ct.name = cd.name;
+            ct.address = std::move(cd.address);
+            ct.name = std::move(cd.name);
             ct.cod = cd.cod;
-            ct.dev_class = cd.dev_class;
+            ct.dev_class = std::move(cd.dev_class);
             ct.rssi = cd.rssi;
-            cycle.bluetooth.classic_devices.push_back(ct);
+            cycle.bluetooth.classic_devices.push_back(std::move(ct));
         }
+
+        // Release RAM accumulators BEFORE opening TLS connections to maximize contiguous heap
+        clearRamAccumulators();
 
         // Upload Attempt every 10 minutes if 1) shows monitored networks or backup "S24"
         bool uploadCandidate = (!visibleMonitoredIndices.empty() || backupApVisible);
@@ -510,13 +513,24 @@ private:
                 }
             }
 
-            // 3. Transmit current cycle directly from RAM (ZERO FLASH WEAR)
-            String currentPayload = serializeCycleJson(cycle);
+            // 3. Transmit current cycle directly from RAM in compact chunks to prevent TLS heap exhaustion
             TelemetryResponseFlags respFlags;
-            bool ok = ApiClient::uploadTelemetry(_config.worker_url, token, currentPayload, &respFlags);
+            bool ok = false;
+            {
+                String corePayload = serializeCycleJson(cycle, true, false, false);
+                ok = ApiClient::uploadTelemetry(_config.worker_url, token, corePayload, &respFlags);
+            }
 
             if (ok) {
                 ChannelHistory::instance().markSlotTransmitted(currentEpoch);
+                if (!cycle.survey.empty()) {
+                    String surveyPayload = serializeCycleJson(cycle, false, true, false);
+                    ApiClient::uploadTelemetry(_config.worker_url, token, surveyPayload);
+                }
+                if (cycle.has_diagnostics && !cycle.diagnostics.empty()) {
+                    String diagPayload = serializeCycleJson(cycle, false, false, true);
+                    ApiClient::uploadTelemetry(_config.worker_url, token, diagPayload);
+                }
                 Serial.printf("[Main] Telemetry uploaded directly from RAM via '%s'.\n", apName);
 
                 // 4. Encrypted Remote Config Sync (piggybacked on telemetry response)
@@ -533,7 +547,8 @@ private:
                     }
                 }
             } else {
-                Serial.printf("[Main] Upload failed via '%s' (no internet access).\n", apName);
+                Serial.printf("[Main] Upload failed via '%s' (freeHeap=%u, maxAlloc=%u).\n",
+                              apName, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
             }
             return ok;
         };
@@ -582,54 +597,61 @@ private:
         return uploadSuccess;
     }
 
-    String serializeCycleJson(const CycleTelemetry &cycle) {
+    String serializeCycleJson(const CycleTelemetry &cycle, bool includeCore = true,
+                              bool includeSurvey = true, bool includeDiag = true) {
         JsonDocument doc;
         doc["station_id"] = cycle.station_id;
         doc["timestamp"] = cycle.timestamp;
         doc["scan_duration_ms"] = cycle.scan_duration_ms;
-        if (cycle.battery_mv > 0) doc["battery_mv"] = cycle.battery_mv;
+        if (includeCore && cycle.battery_mv > 0) doc["battery_mv"] = cycle.battery_mv;
         doc["board_type"] = cycle.board_type;
         doc["firmware_version"] = FIRMWARE_VERSION;
-        doc["is_canary"] = _config.is_canary;
-        if (strlen(_config.station_desc) > 0) doc["description"] = _config.station_desc;
-
-        JsonArray arrNet = doc["networks"].to<JsonArray>();
-        for (const auto &net : cycle.measurements) {
-            JsonObject o = arrNet.add<JsonObject>();
-            o["ssid"] = net.ssid;
-            o["bssid"] = net.bssid;
-            o["channel"] = net.channel;
-            o["assoc_ms"] = net.assoc_ms;
-            o["dhcp_ms"] = net.dhcp_ms;
-            o["gateway_ms"] = net.gateway_ms;
-            o["dns_ipv4_ms"] = net.dns_ipv4_ms;
-            o["dns_ipv6_ms"] = net.dns_ipv6_ms;
-            o["captive_detected"] = net.captive_detected;
-
-            JsonObject lat = o["http_latencies"].to<JsonObject>();
-            lat["google"] = net.google_ms;
-            lat["cloudflare"] = net.cloudflare_ms;
-            lat["microsoft"] = net.microsoft_ms;
-            lat["facebook"] = net.facebook_ms;
-            lat["netflix"] = net.netflix_ms;
-
-            o["status"] = net.status;
+        if (includeCore) {
+            doc["is_canary"] = _config.is_canary;
+            if (strlen(_config.station_desc) > 0) doc["description"] = _config.station_desc;
         }
 
-        JsonArray arrSurvey = doc["scan_survey"].to<JsonArray>();
-        for (const auto &item : cycle.survey) {
-            JsonObject s = arrSurvey.add<JsonObject>();
-            s["ssid"] = item.ssid;
-            s["bssid"] = item.bssid;
-            s["rssi"] = item.rssi;
-            s["quality"] = item.quality;
-            s["encryption"] = item.encryption;
-            s["phy_mode"] = item.phy_mode;
-            s["channel"] = item.channel;
-            s["band"] = item.band;
+        if (includeCore && !cycle.measurements.empty()) {
+            JsonArray arrNet = doc["networks"].to<JsonArray>();
+            for (const auto &net : cycle.measurements) {
+                JsonObject o = arrNet.add<JsonObject>();
+                o["ssid"] = net.ssid;
+                o["bssid"] = net.bssid;
+                o["channel"] = net.channel;
+                o["assoc_ms"] = net.assoc_ms;
+                o["dhcp_ms"] = net.dhcp_ms;
+                o["gateway_ms"] = net.gateway_ms;
+                o["dns_ipv4_ms"] = net.dns_ipv4_ms;
+                o["dns_ipv6_ms"] = net.dns_ipv6_ms;
+                o["captive_detected"] = net.captive_detected;
+
+                JsonObject lat = o["http_latencies"].to<JsonObject>();
+                lat["google"] = net.google_ms;
+                lat["cloudflare"] = net.cloudflare_ms;
+                lat["microsoft"] = net.microsoft_ms;
+                lat["facebook"] = net.facebook_ms;
+                lat["netflix"] = net.netflix_ms;
+
+                o["status"] = net.status;
+            }
         }
 
-        if (cycle.has_diagnostics && !cycle.diagnostics.empty()) {
+        if (includeSurvey && !cycle.survey.empty()) {
+            JsonArray arrSurvey = doc["scan_survey"].to<JsonArray>();
+            for (const auto &item : cycle.survey) {
+                JsonObject s = arrSurvey.add<JsonObject>();
+                s["ssid"] = item.ssid;
+                s["bssid"] = item.bssid;
+                s["rssi"] = item.rssi;
+                s["quality"] = item.quality;
+                s["encryption"] = item.encryption;
+                s["phy_mode"] = item.phy_mode;
+                s["channel"] = item.channel;
+                s["band"] = item.band;
+            }
+        }
+
+        if (includeDiag && cycle.has_diagnostics && !cycle.diagnostics.empty()) {
             JsonArray arrDiag = doc["diagnostics"].to<JsonArray>();
             for (const auto &dItem : cycle.diagnostics) {
                 JsonObject d = arrDiag.add<JsonObject>();
@@ -652,7 +674,7 @@ private:
             }
         }
 
-        if (cycle.has_channel_utilization) {
+        if (includeCore && cycle.has_channel_utilization) {
             JsonArray arrChan = doc["channel_utilization"].to<JsonArray>();
             for (const auto &item : cycle.channel_utilization) {
                 JsonObject co = arrChan.add<JsonObject>();
@@ -670,7 +692,7 @@ private:
             }
         }
 
-        if (cycle.has_bluetooth) {
+        if (includeCore && cycle.has_bluetooth) {
             JsonObject bt = doc["bluetooth"].to<JsonObject>();
             bt["scan_duration_ms"] = cycle.bluetooth.scan_duration_ms;
             bt["ble_total_packets"] = cycle.bluetooth.ble_total_packets;

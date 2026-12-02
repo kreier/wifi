@@ -106,6 +106,7 @@ public:
 
         HTTPClient http;
         http.setTimeout(15000);
+        http.setReuse(false);
 
         if (!http.begin(client, endpoint)) {
             Serial.println(F("[API] Failed to begin HTTPS connection for telemetry upload"));
@@ -121,7 +122,8 @@ public:
         bool success = (httpCode >= 200 && httpCode < 300);
         String resp = http.getString();
         if (!success) {
-            Serial.printf("[API] Upload error (HTTP %d): %s\n", httpCode, resp.c_str());
+            Serial.printf("[API] Upload error (HTTP %d, freeHeap=%u, maxAlloc=%u): %s\n",
+                          httpCode, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), resp.c_str());
         } else if (outFlags && resp.length() > 0) {
             JsonDocument respDoc;
             if (!deserializeJson(respDoc, resp)) {
