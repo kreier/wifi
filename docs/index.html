@@ -992,10 +992,9 @@
       <select id="stationSelect" onchange="switchStation(this.value)">
         <option value="">Loading stations...</option>
       </select>
-      <button onclick="refreshData(true)">↻ Refresh</button>
-      <button class="primary-btn" onclick="exportData('json')">Export JSON</button>
       <button class="flash-btn" onclick="openFlashModal()" title="Flash firmware to ESP32 via Web Serial">⚡ Flash Device</button>
-      <button id="settingsBtn" onclick="openSettingsModal()" title="Fleet Settings &amp; Database Management">⚙️ Settings</button>
+      <button id="inspectDeviceBtn" onclick="openInspectModal()" title="Inspect ESP32 OTA banks &amp; open USB Serial Monitor">🔍 Inspect Device</button>
+      <button id="settingsBtn" onclick="openSettingsModal()" title="Fleet Settings, Export &amp; Database Management">⚙️ Settings</button>
       <button id="themeToggleBtn" onclick="toggleTheme()" title="Toggle Light/Dark Theme" aria-label="Toggle Theme">
         <span id="themeIcon">☀️</span>
       </button>
@@ -1594,7 +1593,6 @@
         <button id="tabBtnWebSerial" class="modal-tab-btn active" onclick="switchFlashTab('webserial')">Web Serial Install</button>
         <button id="tabBtnBinaries" class="modal-tab-btn" onclick="switchFlashTab('binaries')">Direct Downloads &amp; CLI</button>
         <button id="tabBtnGuide" class="modal-tab-btn" onclick="switchFlashTab('guide')">First-Boot Setup</button>
-        <button id="tabBtnInspector" class="modal-tab-btn" onclick="switchFlashTab('inspector')">🔍 Inspect / Switch Bank</button>
       </div>
 
       <div class="modal-body">
@@ -1614,47 +1612,18 @@
 
           <!-- Step 1: Target Hardware Architecture -->
           <div style="margin-top:1rem;margin-bottom:0.75rem;">
-            <div style="font-size:0.85rem;font-weight:600;margin-bottom:0.5rem;color:var(--text);display:flex;align-items:center;gap:0.4rem;">
+            <div style="font-size:0.85rem;font-weight:600;margin-bottom:0.45rem;color:var(--text);display:flex;align-items:center;gap:0.4rem;">
               <span style="background:var(--accent);color:#0f172a;font-size:0.75rem;padding:0.1rem 0.45rem;border-radius:999px;font-weight:700;">1</span>
-              <span>Select Hardware Target:</span>
+              <label for="flashTargetSelect" style="cursor:pointer;">Select Hardware Model:</label>
             </div>
-            <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
-              <label id="targetEsp32Label" style="flex:1;min-width:250px;padding:0.75rem 1rem;border:2px solid var(--accent);border-radius:0.5rem;background:rgba(56,189,248,0.08);cursor:pointer;display:flex;align-items:flex-start;gap:0.75rem;">
-                <input type="radio" name="flashTargetRadio" value="esp32" checked onchange="window.setFlashTarget('esp32')" style="margin-top:0.25rem;">
-                <div>
-                  <div style="font-weight:600;font-size:0.9rem;color:var(--text);">Standard ESP32 (Xtensa Dual-Core)</div>
-                  <div style="font-size:0.775rem;color:var(--text-muted);margin-top:0.25rem;line-height:1.4;">
-                    For <strong>LILYGO TTGO T18</strong>, <strong>LILYGO T8</strong>, <strong>ESP32 DevKit V1</strong>, and custom WROOM / WROVER modules. Includes Classic Bluetooth + BLE.
-                  </div>
-                </div>
-              </label>
-              <label id="targetC3Label" style="flex:1;min-width:250px;padding:0.75rem 1rem;border:1px solid var(--border);border-radius:0.5rem;background:transparent;cursor:pointer;display:flex;align-items:flex-start;gap:0.75rem;">
-                <input type="radio" name="flashTargetRadio" value="c3" onchange="window.setFlashTarget('c3')" style="margin-top:0.25rem;">
-                <div>
-                  <div style="font-weight:600;font-size:0.9rem;color:var(--text);">ESP32-C3 Super Mini (RISC-V Single-Core)</div>
-                  <div style="font-size:0.775rem;color:var(--text-muted);margin-top:0.25rem;line-height:1.4;">
-                    For <strong>ESP32-C3 Super Mini</strong>, C3 DevKit, and compact RISC-V nodes. GPIO 8 active-low status LED, lightweight build without Classic Bluetooth.
-                  </div>
-                </div>
-              </label>
-              <label id="targetS3Label" style="flex:1;min-width:250px;padding:0.75rem 1rem;border:1px solid var(--border);border-radius:0.5rem;background:transparent;cursor:pointer;display:flex;align-items:flex-start;gap:0.75rem;">
-                <input type="radio" name="flashTargetRadio" value="s3" onchange="window.setFlashTarget('s3')" style="margin-top:0.25rem;">
-                <div>
-                  <div style="font-weight:600;font-size:0.9rem;color:var(--text);">ESP32-S3 (Xtensa Dual-Core)</div>
-                  <div style="font-size:0.775rem;color:var(--text-muted);margin-top:0.25rem;line-height:1.4;">
-                    For <strong>ESP32-S3 DevKit</strong>, LILYGO T-Display S3, and high-performance S3 nodes. Native USB CDC, BLE (Classic BT omitted).
-                  </div>
-                </div>
-              </label>
-              <label id="targetC5Label" style="flex:1;min-width:250px;padding:0.75rem 1rem;border:1px solid var(--border);border-radius:0.5rem;background:transparent;cursor:pointer;display:flex;align-items:flex-start;gap:0.75rem;">
-                <input type="radio" name="flashTargetRadio" value="c5" onchange="window.setFlashTarget('c5')" style="margin-top:0.25rem;">
-                <div>
-                  <div style="font-weight:600;font-size:0.9rem;color:var(--text);">ESP32-C5 (Wi-Fi 6 / 2.4 &amp; 5 GHz RISC-V)</div>
-                  <div style="font-size:0.775rem;color:var(--text-muted);margin-top:0.25rem;line-height:1.4;">
-                    For <strong>ESP32-C5</strong> dual-band nodes. 2.4 GHz + 5 GHz spectrum analyzer, 802.11ax Wi-Fi 6, RISC-V single-core.
-                  </div>
-                </div>
-              </label>
+            <select id="flashTargetSelect" onchange="window.setFlashTarget(this.value)" style="width:100%;padding:0.6rem 0.75rem;border-radius:0.5rem;border:1.5px solid var(--accent);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-size:0.875rem;font-weight:600;cursor:pointer;">
+              <option value="esp32" selected>Standard ESP32 (Xtensa Dual-Core — T18, T8, DevKit V1)</option>
+              <option value="c3">ESP32-C3 Super Mini (RISC-V Single-Core)</option>
+              <option value="s3">ESP32-S3 (Xtensa Dual-Core — DevKit, T-Display S3)</option>
+              <option value="c5">ESP32-C5 (Wi-Fi 6 / Dual-Band 2.4 &amp; 5 GHz RISC-V)</option>
+            </select>
+            <div id="flashTargetDesc" style="font-size:0.775rem;color:var(--text-muted);margin-top:0.4rem;line-height:1.4;">
+              For LILYGO TTGO T18, LILYGO T8, ESP32 DevKit V1, and custom WROOM / WROVER modules. Includes Classic Bluetooth + BLE.
             </div>
           </div>
 
@@ -1738,31 +1707,40 @@
         </div>
 
         <!-- Tab 2: Direct Downloads & CLI -->
-        <div id="flashTabBinaries" style="display:none;display:flex;flex-direction:column;gap:1rem;">
+        <div id="flashTabBinaries" style="display:none;flex-direction:column;gap:0.85rem;">
           <div style="font-size:0.875rem;color:var(--text-muted);line-height:1.5;">
             Download pre-compiled binary files for offline flashing with <code>esptool.py</code>, PlatformIO, or desktop tools.
           </div>
 
-          <div style="font-weight:600;font-size:0.9rem;margin-top:0.5rem;color:var(--text);">Target Architecture: ESP32 Standard (T18, T8, DevKit V1)</div>
+          <div style="display:flex;flex-direction:column;gap:0.4rem;">
+            <label for="binTargetSelect" style="font-size:0.85rem;font-weight:600;color:var(--text);">Target Hardware Model:</label>
+            <select id="binTargetSelect" onchange="window.setFlashTarget(this.value)" style="width:100%;padding:0.6rem 0.75rem;border-radius:0.5rem;border:1.5px solid var(--accent);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-size:0.875rem;font-weight:600;cursor:pointer;">
+              <option value="esp32" selected>Standard ESP32 (Xtensa Dual-Core — T18, T8, DevKit V1)</option>
+              <option value="c3">ESP32-C3 Super Mini (RISC-V Single-Core)</option>
+              <option value="s3">ESP32-S3 (Xtensa Dual-Core — DevKit, T-Display S3)</option>
+              <option value="c5">ESP32-C5 (Wi-Fi 6 / Dual-Band 2.4 &amp; 5 GHz RISC-V)</option>
+            </select>
+          </div>
+
           <div class="bin-download-grid">
             <div class="bin-card">
               <div class="bin-info">
-                <span class="bin-name">Application Firmware</span>
+                <span class="bin-name" id="dlFirmwareTitle">Application Firmware</span>
                 <span class="bin-meta">Offset: 0x10000 (app0)</span>
               </div>
               <a id="dlFirmwareBin" href="firmware/firmware.bin" download="firmware.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ firmware.bin</a>
             </div>
             <div class="bin-card">
               <div class="bin-info">
-                <span class="bin-name">Partition Table</span>
+                <span class="bin-name" id="dlPartitionsTitle">Partition Table</span>
                 <span class="bin-meta">Offset: 0x8000 (partitions)</span>
               </div>
               <a id="dlPartitionsBin" href="firmware/partitions.bin" download="partitions.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ partitions.bin</a>
             </div>
             <div class="bin-card">
               <div class="bin-info">
-                <span class="bin-name">Second Stage Bootloader</span>
-                <span class="bin-meta">Offset: 0x1000 (bootloader)</span>
+                <span class="bin-name" id="dlBootloaderTitle">Second Stage Bootloader</span>
+                <span class="bin-meta" id="dlBootloaderOffset">Offset: 0x1000 (bootloader)</span>
               </div>
               <a id="dlBootloaderBin" href="firmware/bootloader.bin" download="bootloader.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ bootloader.bin</a>
             </div>
@@ -1775,150 +1753,19 @@
             </div>
           </div>
 
-          <div class="bin-card" style="border-color:var(--primary);background:var(--primary-dim);margin-bottom:0.75rem;">
+          <div class="bin-card" style="border-color:var(--primary);background:var(--primary-dim);">
             <div class="bin-info">
-              <span class="bin-name" style="color:var(--primary);">Unified Merged Binary (ESP32 Full Flash)</span>
+              <span class="bin-name" id="dlMergedTitle" style="color:var(--primary);">Unified Merged Binary (ESP32 Full Flash)</span>
               <span class="bin-meta">Offset: 0x0 (Single-file flash)</span>
             </div>
             <a id="dlMergedBin" href="firmware/firmware-esp32-merged.bin" download="firmware-esp32-merged.bin" class="primary-btn" style="padding:0.4rem 0.85rem;font-size:0.85rem;text-decoration:none;">⬇️ firmware-esp32-merged.bin</a>
           </div>
 
-          <div style="font-weight:600;font-size:0.9rem;margin-top:1rem;color:var(--text);">Target Architecture: ESP32-C3 Super Mini (RISC-V)</div>
-          <div class="bin-download-grid">
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C3 Application Firmware</span>
-                <span class="bin-meta">Offset: 0x10000 (app0)</span>
-              </div>
-              <a id="dlC3FirmwareBin" href="firmware/firmware-c3.bin" download="firmware-c3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ firmware-c3.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C3 Partition Table</span>
-                <span class="bin-meta">Offset: 0x8000 (partitions)</span>
-              </div>
-              <a id="dlC3PartitionsBin" href="firmware/partitions-c3.bin" download="partitions-c3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ partitions-c3.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C3 Bootloader</span>
-                <span class="bin-meta">Offset: 0x0 (bootloader)</span>
-              </div>
-              <a id="dlC3BootloaderBin" href="firmware/bootloader-c3.bin" download="bootloader-c3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ bootloader-c3.bin</a>
-            </div>
-          </div>
-
-          <div class="bin-card" style="border-color:var(--primary);background:var(--primary-dim);">
-            <div class="bin-info">
-              <span class="bin-name" style="color:var(--primary);">Unified Merged Binary (ESP32-C3 Full Flash)</span>
-              <span class="bin-meta">Offset: 0x0 (Single-file flash)</span>
-            </div>
-            <a id="dlC3MergedBin" href="firmware/firmware-esp32c3-merged.bin" download="firmware-esp32c3-merged.bin" class="primary-btn" style="padding:0.4rem 0.85rem;font-size:0.85rem;text-decoration:none;">⬇️ firmware-esp32c3-merged.bin</a>
-          </div>
-
-          <div style="font-weight:600;font-size:0.9rem;margin-top:1rem;color:var(--text);">Target Architecture: ESP32-S3 (Xtensa Dual-Core)</div>
-          <div class="bin-download-grid">
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">S3 Application Firmware</span>
-                <span class="bin-meta">Offset: 0x10000 (app0)</span>
-              </div>
-              <a id="dlS3FirmwareBin" href="firmware/firmware-s3.bin" download="firmware-s3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ firmware-s3.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">S3 Partition Table</span>
-                <span class="bin-meta">Offset: 0x8000 (partitions)</span>
-              </div>
-              <a id="dlS3PartitionsBin" href="firmware/partitions-s3.bin" download="partitions-s3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ partitions-s3.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">S3 Bootloader</span>
-                <span class="bin-meta">Offset: 0x0 (bootloader)</span>
-              </div>
-              <a id="dlS3BootloaderBin" href="firmware/bootloader-s3.bin" download="bootloader-s3.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ bootloader-s3.bin</a>
-            </div>
-          </div>
-
-          <div class="bin-card" style="border-color:var(--primary);background:var(--primary-dim);">
-            <div class="bin-info">
-              <span class="bin-name" style="color:var(--primary);">Unified Merged Binary (ESP32-S3 Full Flash)</span>
-              <span class="bin-meta">Offset: 0x0 (Single-file flash)</span>
-            </div>
-            <a id="dlS3MergedBin" href="firmware/firmware-esp32s3-merged.bin" download="firmware-esp32s3-merged.bin" class="primary-btn" style="padding:0.4rem 0.85rem;font-size:0.85rem;text-decoration:none;">⬇️ firmware-esp32s3-merged.bin</a>
-          </div>
-
-          <div style="font-weight:600;font-size:0.9rem;margin-top:1rem;color:var(--text);">Target Architecture: ESP32-C5 (Wi-Fi 6 / Dual-Band 2.4 &amp; 5 GHz)</div>
-          <div class="bin-download-grid">
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C5 Application Firmware</span>
-                <span class="bin-meta">Offset: 0x10000 (app0)</span>
-              </div>
-              <a id="dlC5FirmwareBin" href="firmware/firmware-c5.bin" download="firmware-c5.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ firmware-c5.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C5 Partition Table</span>
-                <span class="bin-meta">Offset: 0x8000 (partitions)</span>
-              </div>
-              <a id="dlC5PartitionsBin" href="firmware/partitions-c5.bin" download="partitions-c5.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ partitions-c5.bin</a>
-            </div>
-            <div class="bin-card">
-              <div class="bin-info">
-                <span class="bin-name">C5 Bootloader</span>
-                <span class="bin-meta">Offset: 0x0 (bootloader)</span>
-              </div>
-              <a id="dlC5BootloaderBin" href="firmware/bootloader-c5.bin" download="bootloader-c5.bin" class="nav-link" style="padding:0.35rem 0.65rem;font-size:0.8rem;">⬇️ bootloader-c5.bin</a>
-            </div>
-          </div>
-
-          <div class="bin-card" style="border-color:var(--primary);background:var(--primary-dim);">
-            <div class="bin-info">
-              <span class="bin-name" style="color:var(--primary);">Unified Merged Binary (ESP32-C5 Full Flash)</span>
-              <span class="bin-meta">Offset: 0x0 (Single-file flash)</span>
-            </div>
-            <a id="dlC5MergedBin" href="firmware/firmware-esp32c5-merged.bin" download="firmware-esp32c5-merged.bin" class="primary-btn" style="padding:0.4rem 0.85rem;font-size:0.85rem;text-decoration:none;">⬇️ firmware-esp32c5-merged.bin</a>
-          </div>
-
-          <div style="display:flex;flex-direction:column;gap:0.4rem;margin-top:0.75rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:0.85rem;font-weight:600;">Flash ESP32 with esptool.py (Merged):</span>
-            </div>
-            <div class="code-block">
-              <code>esptool.py --chip esp32 --baud 921600 write_flash 0x0 firmware-esp32-merged.bin</code>
-              <button class="copy-code-btn" onclick="copySnippet('esptool.py --chip esp32 --baud 921600 write_flash 0x0 firmware-esp32-merged.bin', this)">Copy</button>
-            </div>
-          </div>
-
           <div style="display:flex;flex-direction:column;gap:0.4rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:0.85rem;font-weight:600;">Flash ESP32-C3 with esptool.py (Merged):</span>
-            </div>
+            <span id="binEsptoolTitle" style="font-size:0.85rem;font-weight:600;">Flash Standard ESP32 with esptool.py (Merged):</span>
             <div class="code-block">
-              <code>esptool.py --chip esp32c3 --baud 921600 write_flash 0x0 firmware-esp32c3-merged.bin</code>
-              <button class="copy-code-btn" onclick="copySnippet('esptool.py --chip esp32c3 --baud 921600 write_flash 0x0 firmware-esp32c3-merged.bin', this)">Copy</button>
-            </div>
-          </div>
-
-          <div style="display:flex;flex-direction:column;gap:0.4rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:0.85rem;font-weight:600;">Flash ESP32-S3 with esptool.py (Merged):</span>
-            </div>
-            <div class="code-block">
-              <code>esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 firmware-esp32s3-merged.bin</code>
-              <button class="copy-code-btn" onclick="copySnippet('esptool.py --chip esp32s3 --baud 921600 write_flash 0x0 firmware-esp32s3-merged.bin', this)">Copy</button>
-            </div>
-          </div>
-
-          <div style="display:flex;flex-direction:column;gap:0.4rem;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-size:0.85rem;font-weight:600;">Flash ESP32-C5 with esptool.py (Merged):</span>
-            </div>
-            <div class="code-block">
-              <code>esptool.py --chip esp32c5 --baud 921600 write_flash 0x0 firmware-esp32c5-merged.bin</code>
-              <button class="copy-code-btn" onclick="copySnippet('esptool.py --chip esp32c5 --baud 921600 write_flash 0x0 firmware-esp32c5-merged.bin', this)">Copy</button>
+              <code id="binEsptoolCmd">esptool.py --chip esp32 --baud 921600 write_flash 0x0 firmware-esp32-merged.bin</code>
+              <button class="copy-code-btn" onclick="copySnippet(document.getElementById('binEsptoolCmd').innerText, this)">Copy</button>
             </div>
           </div>
         </div>
@@ -1947,11 +1794,31 @@
             </ul>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
 
-        <!-- Tab 4: USB OTA Bank Inspector & Switcher -->
-        <div id="flashTabInspector" style="display:none;">
+  <!-- Dedicated Inspect Device Modal (OTA Banks + USB Serial Monitor) -->
+  <div id="inspectModal" class="modal-backdrop" onclick="onInspectBackdropClick(event)">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 720px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🔍 Inspect Device</span>
+          <span class="brand-tag">USB Web Serial</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeInspectModal()" title="Close dialog">✕</button>
+      </div>
+
+      <div class="modal-tabs">
+        <button id="tabBtnInspectBanks" class="modal-tab-btn active" onclick="switchInspectTab('banks')">🔍 OTA Banks &amp; Firmware</button>
+        <button id="tabBtnInspectSerial" class="modal-tab-btn" onclick="switchInspectTab('serial')">💻 Serial Monitor</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Tab 1: USB OTA Bank Inspector & Switcher -->
+        <div id="inspectTabBanks">
           <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;color:var(--text-muted);line-height:1.45;margin-bottom:0.85rem;">
-            Inspects the partition table, <code>otadata</code> selector, and both firmware banks (<code>app0</code> &amp; <code>app1</code>) over USB via the ESP32 ROM bootloader. Reads only metadata headers without erasing <code>nvs</code> or installed firmware, and lets you switch the active boot bank.
+            Reads the partition table, <code>otadata</code> selector, and both firmware banks (<code>app0</code> &amp; <code>app1</code>) via the ESP32 ROM bootloader without erasing <code>nvs</code> or firmware, and lets you switch the active boot bank.
           </div>
 
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
@@ -1974,6 +1841,52 @@
 
           <div id="otaInspectLog" style="display:none;background:#0b1120;border:1px solid var(--card-border);border-radius:0.45rem;padding:0.6rem 0.75rem;font-family:monospace;font-size:0.72rem;color:#94a3b8;max-height:130px;overflow-y:auto;white-space:pre-wrap;line-height:1.4;"></div>
         </div>
+
+        <!-- Tab 2: Live USB Serial Monitor -->
+        <div id="inspectTabSerial" style="display:none;">
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.75rem;">
+            <select id="serialBaudSelect" style="padding:0.45rem 0.65rem;border-radius:0.4rem;border:1px solid var(--card-border);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-size:0.8rem;font-family:monospace;">
+              <option value="115200" selected>115200 baud</option>
+              <option value="74880">74880 baud</option>
+              <option value="921600">921600 baud</option>
+              <option value="9600">9600 baud</option>
+            </select>
+            <button type="button" id="serialConnectBtn" class="admin-btn primary" style="padding:0.45rem 0.85rem;font-size:0.82rem;" onclick="toggleSerialMonitor()">
+              🔌 Connect
+            </button>
+            <button type="button" id="serialResetBtn" class="admin-btn secondary" style="padding:0.45rem 0.85rem;font-size:0.82rem;" onclick="resetSerialDevice()" disabled title="Pulse RTS/EN to hardware-reset the ESP32">
+              🔄 Reset ESP32
+            </button>
+            <button type="button" class="admin-btn secondary" style="padding:0.45rem 0.75rem;font-size:0.82rem;" onclick="clearSerialMonitor()">
+              🧹 Clear
+            </button>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;color:var(--text-muted);cursor:pointer;margin-left:auto;">
+              <input type="checkbox" id="serialAutoScroll" checked /> Auto-scroll
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-size:0.78rem;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="serialTimestamps" /> Timestamps
+            </label>
+          </div>
+
+          <div id="serialMonError" style="display:none;padding:0.55rem 0.8rem;border-radius:0.4rem;background:rgba(239,68,68,0.15);border:1px solid var(--danger);color:var(--danger);font-size:0.8rem;margin-bottom:0.65rem;"></div>
+
+          <pre id="serialMonitorOutput" style="margin:0 0 0.75rem 0;height:300px;overflow-y:auto;background:#0b1120;border:1px solid var(--card-border);border-radius:0.5rem;padding:0.7rem 0.85rem;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:0.75rem;line-height:1.45;color:#e2e8f0;white-space:pre-wrap;word-break:break-word;">[Serial Monitor] Click "Connect" to open a USB serial session at 115200 baud.</pre>
+
+          <div style="display:flex;gap:0.45rem;align-items:center;flex-wrap:wrap;">
+            <input type="text" id="serialTxInput" placeholder="Transmit text or command to ESP32..." onkeydown="onSerialTxKeyDown(event)" style="flex:1;min-width:200px;padding:0.5rem 0.7rem;border-radius:0.4rem;border:1px solid var(--card-border);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-family:monospace;font-size:0.82rem;" />
+            <select id="serialLineEnding" title="Line ending" style="padding:0.5rem 0.55rem;border-radius:0.4rem;border:1px solid var(--card-border);background:var(--input-bg, var(--card-bg));color:var(--text-main);font-size:0.78rem;">
+              <option value="nl" selected>NL (
+)</option>
+              <option value="crlf">CRLF (
+)</option>
+              <option value="cr">CR ()</option>
+              <option value="none">None</option>
+            </select>
+            <button type="button" id="serialSendBtn" class="admin-btn primary" style="padding:0.5rem 0.9rem;font-size:0.82rem;" onclick="sendSerialData()" disabled>
+              📤 Send
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1987,6 +1900,7 @@
           <span id="adminStatusBadge" class="brand-tag">Guest</span>
         </div>
         <div style="display:flex;align-items:center;gap:0.5rem;">
+          <button class="admin-btn secondary" onclick="exportData('json')" title="Export current station telemetry as JSON">⬇️ Export JSON</button>
           <button id="adminLogoutBtn" class="admin-btn secondary" style="display:none;" onclick="adminLogout()">Log Out</button>
           <button class="modal-close-btn" onclick="closeSettingsModal()" title="Close dialog">✕</button>
         </div>
@@ -2278,33 +2192,6 @@
             </div>
           </div>
         </div>
-
-        <!-- Tab 4: USB OTA Bank Inspector & Switcher -->
-        <div id="flashTabInspector" style="display:none;">
-          <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;color:var(--text-muted);line-height:1.45;margin-bottom:0.85rem;">
-            Inspects the partition table, <code>otadata</code> selector, and both firmware banks (<code>app0</code> &amp; <code>app1</code>) over USB via the ESP32 ROM bootloader. Reads only metadata headers without erasing <code>nvs</code> or installed firmware, and lets you switch the active boot bank.
-          </div>
-
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.85rem;">
-            <button type="button" id="otaInspectBtn" class="install-action-btn" style="flex:1;min-width:210px;padding:0.65rem 1rem;font-size:0.875rem;" onclick="runOtaBankInspect()">
-              🔍 Connect &amp; Inspect ESP32
-            </button>
-            <button type="button" id="otaRebootBtn" class="admin-btn primary" style="display:none;padding:0.65rem 0.9rem;" onclick="rebootAndDisconnectOtaInspector()">
-              🔄 Reboot &amp; Disconnect
-            </button>
-            <button type="button" id="otaDisconnectBtn" class="admin-btn secondary" style="display:none;padding:0.65rem 0.9rem;" onclick="disconnectOtaInspector()">
-              ✕ Disconnect
-            </button>
-          </div>
-
-          <div id="otaInspectError" style="display:none;padding:0.6rem 0.85rem;border-radius:0.4rem;background:rgba(239,68,68,0.15);border:1px solid var(--danger);color:var(--danger);font-size:0.8rem;margin-bottom:0.75rem;"></div>
-
-          <div id="otaDeviceSummary" style="display:none;background:var(--card-bg, rgba(255,255,255,0.04));border:1px solid var(--card-border);border-radius:0.5rem;padding:0.75rem 1rem;font-size:0.8rem;margin-bottom:0.85rem;"></div>
-
-          <div id="otaBanksGrid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:0.75rem;margin-bottom:0.85rem;"></div>
-
-          <div id="otaInspectLog" style="display:none;background:#0b1120;border:1px solid var(--card-border);border-radius:0.45rem;padding:0.6rem 0.75rem;font-family:monospace;font-size:0.72rem;color:#94a3b8;max-height:130px;overflow-y:auto;white-space:pre-wrap;line-height:1.4;"></div>
-        </div>
       </div>
     </div>
   </div>
@@ -2411,6 +2298,8 @@
     <a href="https://kreier.github.io/wifi" id="ghPagesLink">GitHub Pages</a>
     <span>|</span>
     <a href="javascript:void(0)" onclick="openFlashModal()" style="font-weight: 600; color: var(--primary);">⚡ Web Flasher</a>
+    <span>|</span>
+    <a href="javascript:void(0)" onclick="openInspectModal()" style="font-weight: 600; color: var(--primary);">🔍 Inspect Device</a>
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
@@ -2520,9 +2409,6 @@
         modal.classList.remove("active");
         document.body.style.overflow = "";
       }
-      if (typeof disconnectOtaInspector === "function") {
-        disconnectOtaInspector();
-      }
     }
 
     function onModalBackdropClick(e) {
@@ -2531,15 +2417,58 @@
       }
     }
 
+    function openInspectModal(tab) {
+      const modal = document.getElementById("inspectModal");
+      if (modal) {
+        modal.classList.add("active");
+        document.body.style.overflow = "hidden";
+      }
+      switchInspectTab(tab || "banks");
+    }
+
+    function closeInspectModal() {
+      const modal = document.getElementById("inspectModal");
+      if (modal) {
+        modal.classList.remove("active");
+        document.body.style.overflow = "";
+      }
+      if (typeof disconnectOtaInspector === "function") {
+        disconnectOtaInspector();
+      }
+      if (typeof disconnectSerialMonitor === "function") {
+        disconnectSerialMonitor();
+      }
+    }
+
+    function onInspectBackdropClick(e) {
+      if (e.target && e.target.id === "inspectModal") {
+        closeInspectModal();
+      }
+    }
+
+    function switchInspectTab(tab) {
+      const tabs = [
+        { key: "banks", panel: "inspectTabBanks", btn: "tabBtnInspectBanks" },
+        { key: "serial", panel: "inspectTabSerial", btn: "tabBtnInspectSerial" }
+      ];
+      tabs.forEach(function(item) {
+        const el = document.getElementById(item.panel);
+        const btn = document.getElementById(item.btn);
+        if (el) el.style.display = (item.key === tab) ? "block" : "none";
+        if (btn) btn.classList.toggle("active", item.key === tab);
+      });
+    }
+
     document.addEventListener("keydown", function(e) {
       if (e.key === "Escape") {
         closeFlashModal();
+        closeInspectModal();
         closeSettingsModal();
       }
     });
 
     function switchFlashTab(tab) {
-      const tabs = ["webserial", "binaries", "guide", "inspector"];
+      const tabs = ["webserial", "binaries", "guide"];
       tabs.forEach(function(t) {
         const el = document.getElementById("flashTab" + (t.charAt(0).toUpperCase() + t.slice(1)));
         const btn = document.getElementById("tabBtn" + (t.charAt(0).toUpperCase() + t.slice(1)));
@@ -2819,6 +2748,9 @@
       }
 
       try {
+        if (typeof disconnectSerialMonitor === "function") {
+          await disconnectSerialMonitor();
+        }
         if (!otaInspectorLoader || !otaInspectorTransport) {
           otaLog("[USB] Loading esptool-js...");
           const esptool = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.4.5/bundle.js");
@@ -2930,6 +2862,226 @@
       }
     }
 
+    // =========================================================================
+    // Live USB Web Serial Monitor (RX / TX / Hardware Reset)
+    // =========================================================================
+    let serialMonPort = null;
+    let serialMonReader = null;
+    let serialMonKeepReading = false;
+    let serialMonAtLineStart = true;
+
+    function setSerialMonError(msg) {
+      const el = document.getElementById("serialMonError");
+      if (!el) return;
+      if (msg) {
+        el.innerText = msg;
+        el.style.display = "block";
+      } else {
+        el.innerText = "";
+        el.style.display = "none";
+      }
+    }
+
+    function updateSerialMonButtons(connected) {
+      const connBtn = document.getElementById("serialConnectBtn");
+      const resetBtn = document.getElementById("serialResetBtn");
+      const sendBtn = document.getElementById("serialSendBtn");
+      const baudSel = document.getElementById("serialBaudSelect");
+      if (connBtn) {
+        connBtn.innerText = connected ? "✕ Disconnect" : "🔌 Connect";
+        connBtn.className = connected ? "admin-btn danger" : "admin-btn primary";
+      }
+      if (resetBtn) resetBtn.disabled = !connected;
+      if (sendBtn) sendBtn.disabled = !connected;
+      if (baudSel) baudSel.disabled = connected;
+    }
+
+    function formatSerialTimestamp() {
+      const d = new Date();
+      return "[" +
+        String(d.getHours()).padStart(2, "0") + ":" +
+        String(d.getMinutes()).padStart(2, "0") + ":" +
+        String(d.getSeconds()).padStart(2, "0") + "." +
+        String(d.getMilliseconds()).padStart(3, "0") + "] ";
+    }
+
+    function appendSerialOutput(chunk) {
+      const out = document.getElementById("serialMonitorOutput");
+      if (!out || !chunk) return;
+      const showTs = document.getElementById("serialTimestamps") && document.getElementById("serialTimestamps").checked;
+      const LF = String.fromCharCode(10);
+      const CR = String.fromCharCode(13);
+      let normalized = chunk.split(CR + LF).join(LF).split(CR).join(LF);
+      let textToAdd = normalized;
+
+      if (showTs) {
+        let built = "";
+        for (let i = 0; i < normalized.length; i++) {
+          const ch = normalized.charAt(i);
+          if (serialMonAtLineStart) {
+            built += formatSerialTimestamp();
+            serialMonAtLineStart = false;
+          }
+          built += ch;
+          if (ch === LF) {
+            serialMonAtLineStart = true;
+          }
+        }
+        textToAdd = built;
+      } else {
+        serialMonAtLineStart = normalized.endsWith(LF);
+      }
+
+      let combined = out.textContent + textToAdd;
+      if (combined.length > 100000) {
+        combined = combined.slice(combined.length - 85000);
+      }
+      out.textContent = combined;
+
+      const autoScroll = document.getElementById("serialAutoScroll");
+      if (!autoScroll || autoScroll.checked) {
+        out.scrollTop = out.scrollHeight;
+      }
+    }
+
+    function clearSerialMonitor() {
+      const out = document.getElementById("serialMonitorOutput");
+      if (out) out.textContent = "";
+      serialMonAtLineStart = true;
+    }
+
+    function onSerialTxKeyDown(e) {
+      if (e && e.key === "Enter") {
+        e.preventDefault();
+        sendSerialData();
+      }
+    }
+
+    async function toggleSerialMonitor() {
+      if (serialMonPort) {
+        await disconnectSerialMonitor();
+        return;
+      }
+      setSerialMonError("");
+      if (!("serial" in navigator)) {
+        setSerialMonError("Web Serial API is not supported in this browser. Use Chrome, Edge, Brave, or Opera on desktop.");
+        return;
+      }
+
+      try {
+        if (typeof disconnectOtaInspector === "function") {
+          await disconnectOtaInspector();
+        }
+        const baudSel = document.getElementById("serialBaudSelect");
+        const baudRate = baudSel ? (parseInt(baudSel.value, 10) || 115200) : 115200;
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: baudRate });
+        serialMonPort = port;
+        serialMonKeepReading = true;
+        updateSerialMonButtons(true);
+        appendSerialOutput(String.fromCharCode(10) + "[Serial Monitor] Connected at " + baudRate + " baud." + String.fromCharCode(10));
+        readSerialMonitorLoop();
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        setSerialMonError("Failed to open serial port: " + msg);
+        await disconnectSerialMonitor();
+      }
+    }
+
+    async function readSerialMonitorLoop() {
+      const decoder = new TextDecoder("utf-8", { fatal: false });
+      while (serialMonPort && serialMonPort.readable && serialMonKeepReading) {
+        try {
+          serialMonReader = serialMonPort.readable.getReader();
+          while (serialMonKeepReading) {
+            const result = await serialMonReader.read();
+            if (result.done) break;
+            if (result.value && result.value.length > 0) {
+              appendSerialOutput(decoder.decode(result.value, { stream: true }));
+            }
+          }
+        } catch (err) {
+          if (serialMonKeepReading) {
+            const msg = err && err.message ? err.message : String(err);
+            appendSerialOutput(String.fromCharCode(10) + "[Serial read error: " + msg + "]" + String.fromCharCode(10));
+            if (msg.toLowerCase().indexOf("lost") !== -1 || msg.toLowerCase().indexOf("disconnect") !== -1) {
+              break;
+            }
+          }
+        } finally {
+          if (serialMonReader) {
+            try { serialMonReader.releaseLock(); } catch (e) {}
+            serialMonReader = null;
+          }
+        }
+      }
+      if (serialMonKeepReading) {
+        await disconnectSerialMonitor();
+      }
+    }
+
+    async function disconnectSerialMonitor() {
+      serialMonKeepReading = false;
+      if (serialMonReader) {
+        try { await serialMonReader.cancel(); } catch (e) {}
+        try { serialMonReader.releaseLock(); } catch (e) {}
+        serialMonReader = null;
+      }
+      if (serialMonPort) {
+        const portToClose = serialMonPort;
+        serialMonPort = null;
+        try { await portToClose.close(); } catch (e) {}
+        appendSerialOutput(String.fromCharCode(10) + "[Serial Monitor] Disconnected." + String.fromCharCode(10));
+      }
+      updateSerialMonButtons(false);
+    }
+
+    async function sendSerialData() {
+      if (!serialMonPort || !serialMonPort.writable) return;
+      const input = document.getElementById("serialTxInput");
+      const endingSel = document.getElementById("serialLineEnding");
+      if (!input) return;
+
+      const text = input.value;
+      const ending = endingSel ? endingSel.value : "nl";
+      const LF = String.fromCharCode(10);
+      const CR = String.fromCharCode(13);
+      let suffix = "";
+      if (ending === "nl") suffix = LF;
+      else if (ending === "crlf") suffix = CR + LF;
+      else if (ending === "cr") suffix = CR;
+
+      let writer = null;
+      try {
+        writer = serialMonPort.writable.getWriter();
+        const encoded = new TextEncoder().encode(text + suffix);
+        await writer.write(encoded);
+        appendSerialOutput("> " + text + LF);
+        input.value = "";
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        setSerialMonError("Transmit failed: " + msg);
+      } finally {
+        if (writer) {
+          try { writer.releaseLock(); } catch (e) {}
+        }
+      }
+    }
+
+    async function resetSerialDevice() {
+      if (!serialMonPort) return;
+      setSerialMonError("");
+      try {
+        appendSerialOutput(String.fromCharCode(10) + "[Serial Monitor] Resetting ESP32 (RTS/EN pulse)..." + String.fromCharCode(10));
+        await serialMonPort.setSignals({ dataTerminalReady: false, requestToSend: true });
+        await new Promise(function(resolve) { setTimeout(resolve, 120); });
+        await serialMonPort.setSignals({ dataTerminalReady: false, requestToSend: false });
+      } catch (err) {
+        const msg = err && err.message ? err.message : String(err);
+        setSerialMonError("Reset failed: " + msg);
+      }
+    }
+
     function checkSerialSupport() {
       const isSupported = "serial" in navigator;
       const banner = document.getElementById("serialStatusBanner");
@@ -2948,11 +3100,66 @@
       }
     }
 
+    const FLASH_TARGET_SPECS = {
+      esp32: {
+        name: "Standard ESP32 (Xtensa)",
+        shortName: "ESP32",
+        desc: "For LILYGO TTGO T18, LILYGO T8, ESP32 DevKit V1, and custom WROOM / WROVER modules. Includes Classic Bluetooth + BLE.",
+        chipArg: "esp32",
+        manifestUpdate: "manifest-esp32-update.json",
+        manifestClean: "manifest-esp32.json",
+        fwFile: "firmware.bin",
+        partFile: "partitions.bin",
+        bootFile: "bootloader.bin",
+        bootOffset: "0x1000",
+        mergedFile: "firmware-esp32-merged.bin"
+      },
+      c3: {
+        name: "ESP32-C3 Super Mini (RISC-V)",
+        shortName: "ESP32-C3",
+        desc: "For ESP32-C3 Super Mini, C3 DevKit, and compact RISC-V nodes. GPIO 8 active-low status LED, lightweight build without Classic Bluetooth.",
+        chipArg: "esp32c3",
+        manifestUpdate: "manifest-c3-update.json",
+        manifestClean: "manifest-c3.json",
+        fwFile: "firmware-c3.bin",
+        partFile: "partitions-c3.bin",
+        bootFile: "bootloader-c3.bin",
+        bootOffset: "0x0",
+        mergedFile: "firmware-esp32c3-merged.bin"
+      },
+      s3: {
+        name: "ESP32-S3 (Xtensa Dual-Core)",
+        shortName: "ESP32-S3",
+        desc: "For ESP32-S3 DevKit, LILYGO T-Display S3, and high-performance S3 nodes. Native USB CDC, BLE (Classic BT omitted).",
+        chipArg: "esp32s3",
+        manifestUpdate: "manifest-s3-update.json",
+        manifestClean: "manifest-s3.json",
+        fwFile: "firmware-s3.bin",
+        partFile: "partitions-s3.bin",
+        bootFile: "bootloader-s3.bin",
+        bootOffset: "0x0",
+        mergedFile: "firmware-esp32s3-merged.bin"
+      },
+      c5: {
+        name: "ESP32-C5 (Wi-Fi 6 / 2.4 & 5 GHz)",
+        shortName: "ESP32-C5",
+        desc: "For ESP32-C5 dual-band nodes. 2.4 GHz + 5 GHz spectrum analyzer, 802.11ax Wi-Fi 6, RISC-V single-core.",
+        chipArg: "esp32c5",
+        manifestUpdate: "manifest-c5-update.json",
+        manifestClean: "manifest-c5.json",
+        fwFile: "firmware-c5.bin",
+        partFile: "partitions-c5.bin",
+        bootFile: "bootloader-c5.bin",
+        bootOffset: "0x0",
+        mergedFile: "firmware-esp32c5-merged.bin"
+      }
+    };
+
     let currentFlashTarget = "esp32";
     let currentFlashMode = "update";
 
     window.setFlashTarget = function(target) {
-      currentFlashTarget = target;
+      currentFlashTarget = FLASH_TARGET_SPECS[target] ? target : "esp32";
       updateFlasherUI();
     };
 
@@ -2962,39 +3169,18 @@
     };
 
     function updateFlasherUI() {
-      const installBtn = document.getElementById("espWebInstallBtn");
-      const activateBtn = document.getElementById("espActivateBtn");
-      const lblTargetEsp32 = document.getElementById("targetEsp32Label");
-      const lblTargetC3 = document.getElementById("targetC3Label");
-      const lblTargetS3 = document.getElementById("targetS3Label");
-      const lblTargetC5 = document.getElementById("targetC5Label");
-      const lblModeUpdate = document.getElementById("modeUpdateLabel");
-      const lblModeClean = document.getElementById("modeCleanLabel");
-      const summaryTarget = document.getElementById("summaryTargetName");
-      const summaryMode = document.getElementById("summaryModeName");
-      const summaryManifest = document.getElementById("summaryManifestName");
-
+      const spec = FLASH_TARGET_SPECS[currentFlashTarget] || FLASH_TARGET_SPECS.esp32;
       const isClean = (currentFlashMode === "clean");
 
-      // Reset all target labels styling
-      [lblTargetEsp32, lblTargetC3, lblTargetS3, lblTargetC5].forEach(function(lbl) {
-        if (lbl) {
-          lbl.style.border = "1px solid var(--border)";
-          lbl.style.background = "transparent";
-        }
-      });
+      const selWeb = document.getElementById("flashTargetSelect");
+      const selBin = document.getElementById("binTargetSelect");
+      const descEl = document.getElementById("flashTargetDesc");
+      if (selWeb && selWeb.value !== currentFlashTarget) selWeb.value = currentFlashTarget;
+      if (selBin && selBin.value !== currentFlashTarget) selBin.value = currentFlashTarget;
+      if (descEl) descEl.innerText = spec.desc;
 
-      // Highlight active target label
-      let activeTargetLbl = lblTargetEsp32;
-      if (currentFlashTarget === "c3") activeTargetLbl = lblTargetC3;
-      else if (currentFlashTarget === "s3") activeTargetLbl = lblTargetS3;
-      else if (currentFlashTarget === "c5") activeTargetLbl = lblTargetC5;
-      if (activeTargetLbl) {
-        activeTargetLbl.style.border = "2px solid var(--accent)";
-        activeTargetLbl.style.background = "rgba(56,189,248,0.08)";
-      }
-
-      // Update styling for Step 2 (Flashing Mode)
+      const lblModeUpdate = document.getElementById("modeUpdateLabel");
+      const lblModeClean = document.getElementById("modeCleanLabel");
       if (isClean) {
         if (lblModeClean) {
           lblModeClean.style.border = "2px solid var(--accent)";
@@ -3015,49 +3201,15 @@
         }
       }
 
-      let manifestFile = "";
-      let buttonHtml = "";
-      let targetName = "Standard ESP32 (Xtensa)";
+      const manifestFile = isClean ? spec.manifestClean : spec.manifestUpdate;
+      const buttonHtml = isClean
+        ? ("🧹 Connect " + spec.shortName + " &amp; Clean Install")
+        : ("⚡ Connect " + spec.shortName + " &amp; Update Firmware (Keep Settings)");
 
-      if (currentFlashTarget === "c3") {
-        targetName = "ESP32-C3 Super Mini (RISC-V)";
-        if (isClean) {
-          manifestFile = "manifest-c3.json";
-          buttonHtml = "🧹 Connect ESP32-C3 &amp; Clean Install";
-        } else {
-          manifestFile = "manifest-c3-update.json";
-          buttonHtml = "⚡ Connect ESP32-C3 &amp; Update Firmware (Keep Settings)";
-        }
-      } else if (currentFlashTarget === "s3") {
-        targetName = "ESP32-S3 (Xtensa Dual-Core)";
-        if (isClean) {
-          manifestFile = "manifest-s3.json";
-          buttonHtml = "🧹 Connect ESP32-S3 &amp; Clean Install";
-        } else {
-          manifestFile = "manifest-s3-update.json";
-          buttonHtml = "⚡ Connect ESP32-S3 &amp; Update Firmware (Keep Settings)";
-        }
-      } else if (currentFlashTarget === "c5") {
-        targetName = "ESP32-C5 (Wi-Fi 6 / 2.4 &amp; 5 GHz)";
-        if (isClean) {
-          manifestFile = "manifest-c5.json";
-          buttonHtml = "🧹 Connect ESP32-C5 &amp; Clean Install";
-        } else {
-          manifestFile = "manifest-c5-update.json";
-          buttonHtml = "⚡ Connect ESP32-C5 &amp; Update Firmware (Keep Settings)";
-        }
-      } else {
-        targetName = "Standard ESP32 (Xtensa)";
-        if (isClean) {
-          manifestFile = "manifest-esp32.json";
-          buttonHtml = "🧹 Connect ESP32 &amp; Clean Install";
-        } else {
-          manifestFile = "manifest-esp32-update.json";
-          buttonHtml = "⚡ Connect ESP32 &amp; Update Firmware (Keep Settings)";
-        }
-      }
-
-      if (summaryTarget) summaryTarget.innerText = targetName;
+      const summaryTarget = document.getElementById("summaryTargetName");
+      const summaryMode = document.getElementById("summaryModeName");
+      const summaryManifest = document.getElementById("summaryManifestName");
+      if (summaryTarget) summaryTarget.innerText = spec.name;
       if (summaryMode) summaryMode.innerText = isClean ? "Clean Install (Full Flash)" : "Update Firmware (Keep Settings)";
       if (summaryManifest) summaryManifest.innerText = manifestFile;
 
@@ -3070,33 +3222,41 @@
           '</button>' +
         '</esp-web-install-button>';
       }
+
+      // Update Direct Downloads & CLI section dynamically for the selected model
+      const setLink = function(id, file) {
+        const el = document.getElementById(id);
+        if (el) {
+          el.href = basePath + "firmware/" + file;
+          el.setAttribute("download", file);
+          el.innerText = "⬇️ " + file;
+        }
+      };
+      setLink("dlFirmwareBin", spec.fwFile);
+      setLink("dlPartitionsBin", spec.partFile);
+      setLink("dlBootloaderBin", spec.bootFile);
+      setLink("dlBootApp0Bin", "boot_app0.bin");
+      setLink("dlMergedBin", spec.mergedFile);
+
+      const fwTitle = document.getElementById("dlFirmwareTitle");
+      const partTitle = document.getElementById("dlPartitionsTitle");
+      const bootTitle = document.getElementById("dlBootloaderTitle");
+      const bootOff = document.getElementById("dlBootloaderOffset");
+      const mergedTitle = document.getElementById("dlMergedTitle");
+      const cliTitle = document.getElementById("binEsptoolTitle");
+      const cliCmd = document.getElementById("binEsptoolCmd");
+
+      if (fwTitle) fwTitle.innerText = spec.shortName + " Application Firmware";
+      if (partTitle) partTitle.innerText = spec.shortName + " Partition Table";
+      if (bootTitle) bootTitle.innerText = spec.shortName + " Bootloader";
+      if (bootOff) bootOff.innerText = "Offset: " + spec.bootOffset + " (bootloader)";
+      if (mergedTitle) mergedTitle.innerText = "Unified Merged Binary (" + spec.shortName + " Full Flash)";
+      if (cliTitle) cliTitle.innerText = "Flash " + spec.shortName + " with esptool.py (Merged):";
+      if (cliCmd) cliCmd.innerText = "esptool.py --chip " + spec.chipArg + " --baud 921600 write_flash 0x0 " + spec.mergedFile;
     }
 
     function updateFlashManifestUrls() {
       updateFlasherUI();
-      const links = [
-        { id: "dlFirmwareBin", file: "firmware.bin" },
-        { id: "dlPartitionsBin", file: "partitions.bin" },
-        { id: "dlBootloaderBin", file: "bootloader.bin" },
-        { id: "dlBootApp0Bin", file: "boot_app0.bin" },
-        { id: "dlMergedBin", file: "firmware-esp32-merged.bin" },
-        { id: "dlC3FirmwareBin", file: "firmware-c3.bin" },
-        { id: "dlC3PartitionsBin", file: "partitions-c3.bin" },
-        { id: "dlC3BootloaderBin", file: "bootloader-c3.bin" },
-        { id: "dlC3MergedBin", file: "firmware-esp32c3-merged.bin" },
-        { id: "dlS3FirmwareBin", file: "firmware-s3.bin" },
-        { id: "dlS3PartitionsBin", file: "partitions-s3.bin" },
-        { id: "dlS3BootloaderBin", file: "bootloader-s3.bin" },
-        { id: "dlS3MergedBin", file: "firmware-esp32s3-merged.bin" },
-        { id: "dlC5FirmwareBin", file: "firmware-c5.bin" },
-        { id: "dlC5PartitionsBin", file: "partitions-c5.bin" },
-        { id: "dlC5BootloaderBin", file: "bootloader-c5.bin" },
-        { id: "dlC5MergedBin", file: "firmware-esp32c5-merged.bin" }
-      ];
-      links.forEach(function(l) {
-        const el = document.getElementById(l.id);
-        if (el) el.href = basePath + "firmware/" + l.file;
-      });
     }
 
     function copySnippet(text, btn) {

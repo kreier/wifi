@@ -18,9 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.1.12] - 2026-12-02
 
 ### Added & Enhanced (Encrypted Remote Station Configuration & Fleet Admin)
-- **USB Web Serial OTA Bank Inspector & Switcher (`frontend.ts`)**:
-  - Added an **Inspect / Switch Bank** tab inside the Web Firmware Installer modal using Web Serial and `esptool-js`.
-  - Reads the ESP32 partition table, `otadata` boot selector (`0xe000`), and headers/version strings from both `app0` and `app1` without erasing `nvs` or firmware, displaying which `kreier/wifi` version is installed in each bank and allowing one-click boot bank switching.
+- **Dedicated Inspect Device Modal (OTA Bank Inspector & USB Serial Monitor) & UI Declutter (`frontend.ts`)**:
+  - Decluttered the top navigation bar by removing the Refresh button, relocating **Export JSON** into the Settings modal header, and adding a dedicated **🔍 Inspect Device** button separate from **⚡ Flash Device**.
+  - Replaced the 4 hardware target cards and 4 stacked firmware download blocks in **Flash Device** with synchronized model dropdown selectors (`ESP32`, `ESP32-C3`, `ESP32-S3`, `ESP32-C5`).
+  - Added the standalone **Inspect Device** modal with two USB Web Serial tools: **OTA Banks & Firmware** (reads partition table, `otadata`, and `app0`/`app1` versions with one-click bank switching) and **Serial Monitor** (live console with baud selector, timestamps, auto-scroll, Transmit input with line-ending selector, and hardware RTS/EN Reset).
 - **End-to-End Encrypted Remote Station Configuration (`crypto.ts`, `station_config.ts`, `config_crypto.h`)**:
   - Derived a per-station 256-bit AES-GCM key (`SHA-256("kreier-wifi-config-v1:" + device_token)`) from the existing exchanged device token so monitored Wi-Fi SSIDs, passwords, and station metadata are never transmitted or stored in plaintext in D1.
   - Added `/api/station/config` (`GET` pending encrypted config, `POST` encrypted report/ack) and piggybacked `config_changed` / `config_report_needed` flags on the `POST /data` telemetry response for zero-overhead polling.
