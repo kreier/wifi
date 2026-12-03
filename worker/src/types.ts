@@ -20,6 +20,7 @@ export interface StationRecord {
   board_type?: string | null;
   battery_mv?: number | null;
   is_canary?: number | null;
+  is_hidden?: number | null;
   ota_url?: string | null;
   config_enc?: string | null;
   pending_config_enc?: string | null;

@@ -198,6 +198,31 @@ export function renderDashboardHtml(): string {
       color: var(--danger);
       border: 1px solid rgba(239, 68, 68, 0.3);
     }
+    .status-badge.warn {
+      background: rgba(245, 158, 11, 0.15);
+      color: #f59e0b;
+      border: 1px solid rgba(245, 158, 11, 0.3);
+    }
+    .net-remove-btn {
+      background: transparent;
+      border: 1px solid var(--card-border);
+      color: var(--text-muted);
+      border-radius: 999px;
+      width: 22px;
+      height: 22px;
+      font-size: 0.72rem;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+    .net-remove-btn:hover {
+      color: var(--danger);
+      border-color: var(--danger);
+      background: rgba(239, 68, 68, 0.12);
+    }
     .battery-badge {
       display: inline-flex;
       align-items: center;
@@ -986,7 +1011,7 @@ export function renderDashboardHtml(): string {
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.1.13</span>
+        <span class="brand-tag">v1.1.14</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1031,6 +1056,9 @@ export function renderDashboardHtml(): string {
         </div>
         <button id="stConfigBtn" class="admin-btn secondary" style="padding: 0.35rem 0.65rem; font-size: 0.775rem; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; border-radius: 999px;" onclick="openStationConfigFromBanner()" title="Configure station settings, description, and Canary enrollment">
           <span>⚙️</span> Configure
+        </button>
+        <button id="stRemoveBtn" class="admin-btn secondary" style="padding: 0.35rem 0.65rem; font-size: 0.775rem; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; border-radius: 999px;" onclick="openRemoveStationFromBanner()" title="Remove this station from dashboard or database">
+          <span>🗑️</span> Remove
         </button>
       </div>
     </div>
@@ -1971,6 +1999,32 @@ export function renderDashboardHtml(): string {
                 </tbody>
               </table>
             </div>
+            <div id="adminArchivedStationsWrap" style="display:none; margin-top: 1.25rem; border-top: 1px solid var(--card-border); padding-top: 0.9rem;">
+              <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; user-select:none;" onclick="toggleArchivedStationsDrawer()">
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                  <span style="font-size:0.85rem; font-weight:600; color:var(--text-muted);">Removed / Archived Stations</span>
+                  <span id="adminArchivedCountBadge" class="status-badge warn" style="font-size:0.68rem; padding:0.1rem 0.45rem;">0</span>
+                </div>
+                <span id="adminArchivedExpandIcon" style="font-size:0.8rem; color:var(--text-muted);">▶</span>
+              </div>
+              <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.25rem;">
+                Hidden from the dashboard; automatically restored if the device transmits telemetry again.
+              </div>
+              <div id="adminArchivedStationsDrawer" style="display:none; margin-top:0.75rem; overflow-x:auto;">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Station ID</th>
+                      <th>Description</th>
+                      <th>Last Seen</th>
+                      <th>Measurements</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminArchivedStationsTableBody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
           <!-- Subtab 2: Collection Overview & Year Heatmap -->
@@ -2289,6 +2343,90 @@ export function renderDashboardHtml(): string {
     </div>
   </div>
 
+  <!-- Remove Station Modal -->
+  <div id="removeStationModal" class="modal-backdrop" onclick="onRemoveStationBackdropClick(event)">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 520px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🗑️ Remove Station</span>
+          <span id="removeStationIdBadge" class="brand-tag" style="font-family: monospace;">--</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeRemoveStationModal()" title="Close dialog">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 0.9rem;">
+        <div style="font-size: 0.84rem; color: var(--text-muted); line-height: 1.45;">
+          Choose how to remove <strong id="removeStationNameText" style="color: var(--text-main);">--</strong>. If you keep its device token, the station will be added back automatically if it sends telemetry again.
+        </div>
+
+        <label style="display:flex; align-items:flex-start; gap:0.6rem; padding:0.7rem 0.85rem; border:1px solid var(--card-border); border-radius:0.5rem; cursor:pointer;">
+          <input type="radio" name="removeStationMode" value="hide" checked style="margin-top:0.2rem; cursor:pointer;" />
+          <div>
+            <div style="font-weight:600; font-size:0.85rem;">Remove from dashboard only (keep database history)</div>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem;">Hides the station from the dashboard while retaining stored measurements. Automatically reappears on next signal.</div>
+          </div>
+        </label>
+
+        <label style="display:flex; align-items:flex-start; gap:0.6rem; padding:0.7rem 0.85rem; border:1px solid var(--card-border); border-radius:0.5rem; cursor:pointer;">
+          <input type="radio" name="removeStationMode" value="purge" style="margin-top:0.2rem; cursor:pointer;" />
+          <div>
+            <div style="font-weight:600; font-size:0.85rem;">Remove from dashboard &amp; purge telemetry data</div>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem;">Deletes all measurements, scans, and summaries from the database, but allows the device to automatically rejoin if it transmits again.</div>
+          </div>
+        </label>
+
+        <label style="display:flex; align-items:flex-start; gap:0.6rem; padding:0.7rem 0.85rem; border:1px solid rgba(239,68,68,0.35); background:rgba(239,68,68,0.05); border-radius:0.5rem; cursor:pointer;">
+          <input type="radio" name="removeStationMode" value="permanent" style="margin-top:0.2rem; cursor:pointer;" />
+          <div>
+            <div style="font-weight:600; font-size:0.85rem; color:var(--danger);">Permanently delete station &amp; revoke token</div>
+            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:0.15rem;">Removes all data and revokes device authentication (device must be re-registered to send data again).</div>
+          </div>
+        </label>
+
+        <div id="removeStationError" style="display:none; padding:0.5rem 0.75rem; border-radius:0.35rem; background:rgba(239,68,68,0.15); border:1px solid var(--danger); color:var(--danger); font-size:0.8rem;"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
+          <button type="button" class="admin-btn secondary" onclick="closeRemoveStationModal()">Cancel</button>
+          <button type="button" id="removeStationConfirmBtn" class="admin-btn danger" onclick="submitRemoveStationModal()">Remove Station</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remove Monitored Network Modal -->
+  <div id="removeNetworkModal" class="modal-backdrop" onclick="onRemoveNetworkBackdropClick(event)">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 480px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>📶 Remove Monitored Network</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeRemoveNetworkModal()" title="Close dialog">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 0.9rem;">
+        <div style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.45;">
+          Remove network <strong id="removeNetworkSsidText" style="color: var(--text-main);">--</strong> from station <strong id="removeNetworkStationText" style="color: var(--text-main); font-family: monospace;">--</strong>?
+        </div>
+        <div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.45;">
+          If the station monitors this network (or any new Wi-Fi network) and submits measurements for it again later, it will be added back to the dashboard automatically.
+        </div>
+
+        <label style="display:flex; align-items:flex-start; gap:0.55rem; padding:0.7rem 0.85rem; border:1px solid var(--card-border); border-radius:0.5rem; cursor:pointer;">
+          <input type="checkbox" id="removeNetworkPurgeCheckbox" style="margin-top:0.2rem; cursor:pointer;" />
+          <div>
+            <div style="font-weight:600; font-size:0.84rem;">Also delete historical data from database</div>
+            <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.15rem;">Permanently removes stored latency measurements, daily summaries, and diagnostics for this SSID on this station.</div>
+          </div>
+        </label>
+
+        <div id="removeNetworkError" style="display:none; padding:0.5rem 0.75rem; border-radius:0.35rem; background:rgba(239,68,68,0.15); border:1px solid var(--danger); color:var(--danger); font-size:0.8rem;"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
+          <button type="button" class="admin-btn secondary" onclick="closeRemoveNetworkModal()">Cancel</button>
+          <button type="button" id="removeNetworkConfirmBtn" class="admin-btn danger" onclick="submitRemoveNetworkModal()">Remove Network</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <footer>
     <span>Host: <strong id="hostIndicator">Cloudflare Worker</strong></span>
     <span>|</span>
@@ -2302,7 +2440,7 @@ export function renderDashboardHtml(): string {
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.13)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.14)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -3604,41 +3742,108 @@ export function renderDashboardHtml(): string {
 
     function renderAdminStations(stations) {
       const tbody = document.getElementById("adminStationsTableBody");
+      const archWrap = document.getElementById("adminArchivedStationsWrap");
+      const archTbody = document.getElementById("adminArchivedStationsTableBody");
+      const archCountBadge = document.getElementById("adminArchivedCountBadge");
       if (!tbody) return;
 
-      if (!stations || stations.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:1rem;">No registered fleet stations found.</td></tr>';
-        return;
+      const activeStations = (stations || []).filter(function(st) { return !st.is_hidden; });
+      const archivedStations = (stations || []).filter(function(st) { return !!st.is_hidden; });
+
+      if (activeStations.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:1rem;">No active fleet stations found.</td></tr>';
+      } else {
+        tbody.innerHTML = activeStations.map(function(st) {
+          const desc = st.description ? escapeHtml(st.description) : '<em style="color:var(--text-muted)">None</em>';
+          const board = escapeHtml(st.board_type || "Unknown");
+          const batt = st.battery_mv ? (st.battery_mv / 1000).toFixed(2) + "V" : "--";
+          const fw = escapeHtml(st.firmware_version || "--");
+          const canaryBadge = st.is_canary ? '<span class="status-badge warn" style="font-size:0.65rem; padding:0.1rem 0.35rem; margin-left:0.25rem;">CANARY</span>' : '';
+          const targetBadge = st.target_version ? '<span style="font-size:0.7rem; color:var(--primary); font-family:monospace; margin-left:0.25rem;" title="Pinned OTA Version">(→ ' + escapeHtml(st.target_version) + ')</span>' : '';
+          const lastSeen = formatLastSeen(st.last_seen);
+          const measCount = (st.measurement_count || 0).toLocaleString();
+          const dateSpan = (st.min_timestamp && st.max_timestamp)
+            ? (new Date(st.min_timestamp * 1000).toISOString().split("T")[0] + ' to ' + new Date(st.max_timestamp * 1000).toISOString().split("T")[0])
+            : (st.earliest_date && st.latest_date ? (st.earliest_date + ' to ' + st.latest_date) : '');
+
+          return '<tr>' +
+            '<td><strong style="color:var(--primary); font-family:monospace;">' + escapeHtml(st.station_id) + '</strong></td>' +
+            '<td>' + desc + '</td>' +
+            '<td><span style="font-size:0.8rem;">' + board + '</span><span style="font-size:0.75rem; color:var(--text-muted); display:block;">' + batt + '</span></td>' +
+            '<td><span style="font-family:monospace; font-size:0.8rem;">' + fw + '</span>' + canaryBadge + targetBadge + '</td>' +
+            '<td><span style="font-size:0.8rem;">' + lastSeen + '</span></td>' +
+            '<td><span style="font-family:monospace; font-weight:600;">' + measCount + '</span>' + (dateSpan ? '<span style="font-size:0.68rem; color:var(--text-muted); display:block;">' + dateSpan + '</span>' : '') + '</td>' +
+            '<td>' +
+              '<div style="display:flex; gap:0.35rem;">' +
+                '<button class="admin-btn secondary" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onEditStationBtnClick(this)">✏️ Edit</button>' +
+                '<button class="admin-btn danger" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onDeleteStationBtnClick(this)">🗑️ Remove</button>' +
+              '</div>' +
+            '</td>' +
+          '</tr>';
+        }).join("");
       }
 
-      tbody.innerHTML = stations.map(function(st) {
-        const desc = st.description ? escapeHtml(st.description) : '<em style="color:var(--text-muted)">None</em>';
-        const board = escapeHtml(st.board_type || "Unknown");
-        const batt = st.battery_mv ? (st.battery_mv / 1000).toFixed(2) + "V" : "--";
-        const fw = escapeHtml(st.firmware_version || "--");
-        const canaryBadge = st.is_canary ? '<span class="status-badge warn" style="font-size:0.65rem; padding:0.1rem 0.35rem; margin-left:0.25rem;">CANARY</span>' : '';
-        const targetBadge = st.target_version ? '<span style="font-size:0.7rem; color:var(--primary); font-family:monospace; margin-left:0.25rem;" title="Pinned OTA Version">(→ ' + escapeHtml(st.target_version) + ')</span>' : '';
-        const lastSeen = formatLastSeen(st.last_seen);
-        const measCount = (st.measurement_count || 0).toLocaleString();
-        const dateSpan = (st.min_timestamp && st.max_timestamp)
-          ? (new Date(st.min_timestamp * 1000).toISOString().split("T")[0] + ' to ' + new Date(st.max_timestamp * 1000).toISOString().split("T")[0])
-          : (st.earliest_date && st.latest_date ? (st.earliest_date + ' to ' + st.latest_date) : '');
+      if (archWrap && archTbody) {
+        if (archivedStations.length === 0) {
+          archWrap.style.display = "none";
+          archTbody.innerHTML = "";
+        } else {
+          archWrap.style.display = "block";
+          if (archCountBadge) archCountBadge.innerText = String(archivedStations.length);
+          archTbody.innerHTML = archivedStations.map(function(st) {
+            const desc = st.description ? escapeHtml(st.description) : '<em style="color:var(--text-muted)">None</em>';
+            const lastSeen = formatLastSeen(st.last_seen);
+            const measCount = (st.measurement_count || 0).toLocaleString();
+            return '<tr>' +
+              '<td><strong style="font-family:monospace;">' + escapeHtml(st.station_id) + '</strong></td>' +
+              '<td>' + desc + '</td>' +
+              '<td><span style="font-size:0.8rem;">' + lastSeen + '</span></td>' +
+              '<td><span style="font-family:monospace;">' + measCount + '</span></td>' +
+              '<td>' +
+                '<div style="display:flex; gap:0.35rem;">' +
+                  '<button class="admin-btn secondary" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onRestoreStationBtnClick(this)">↺ Restore</button>' +
+                  '<button class="admin-btn danger" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onDeleteStationBtnClick(this)">🗑️ Delete</button>' +
+                '</div>' +
+              '</td>' +
+            '</tr>';
+          }).join("");
+        }
+      }
+    }
 
-        return '<tr>' +
-          '<td><strong style="color:var(--primary); font-family:monospace;">' + escapeHtml(st.station_id) + '</strong></td>' +
-          '<td>' + desc + '</td>' +
-          '<td><span style="font-size:0.8rem;">' + board + '</span><span style="font-size:0.75rem; color:var(--text-muted); display:block;">' + batt + '</span></td>' +
-          '<td><span style="font-family:monospace; font-size:0.8rem;">' + fw + '</span>' + canaryBadge + targetBadge + '</td>' +
-          '<td><span style="font-size:0.8rem;">' + lastSeen + '</span></td>' +
-          '<td><span style="font-family:monospace; font-weight:600;">' + measCount + '</span>' + (dateSpan ? '<span style="font-size:0.68rem; color:var(--text-muted); display:block;">' + dateSpan + '</span>' : '') + '</td>' +
-          '<td>' +
-            '<div style="display:flex; gap:0.35rem;">' +
-              '<button class="admin-btn secondary" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onEditStationBtnClick(this)">✏️ Edit</button>' +
-              '<button class="admin-btn danger" style="padding:0.25rem 0.5rem; font-size:0.75rem;" data-station="' + escapeHtml(st.station_id) + '" onclick="onDeleteStationBtnClick(this)">🗑️ Delete</button>' +
-            '</div>' +
-          '</td>' +
-        '</tr>';
-      }).join("");
+    function toggleArchivedStationsDrawer() {
+      const drawer = document.getElementById("adminArchivedStationsDrawer");
+      const icon = document.getElementById("adminArchivedExpandIcon");
+      if (!drawer) return;
+      const open = drawer.style.display === "block";
+      drawer.style.display = open ? "none" : "block";
+      if (icon) icon.innerText = open ? "▶" : "▼";
+    }
+
+    function onRestoreStationBtnClick(btn) {
+      const stationId = btn.getAttribute("data-station");
+      if (!stationId) return;
+      restoreArchivedStation(stationId);
+    }
+
+    async function restoreArchivedStation(stationId) {
+      if (!stationId) return;
+      try {
+        const res = await fetch(API_BASE + "/api/admin/station/restore", {
+          method: "POST",
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({ station_id: stationId })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          loadAdminOverview();
+          loadStations(true);
+        } else {
+          alert("Error restoring station: " + (data.error || "Unknown error"));
+        }
+      } catch (err) {
+        alert("Failed to communicate with admin endpoint.");
+      }
     }
 
     function isFirmwareAtLeast(fw, target) {
@@ -3913,8 +4118,8 @@ export function renderDashboardHtml(): string {
           }
           closeEditStationModal();
           if (typeof loadAdminOverview === "function") loadAdminOverview();
-          if (typeof loadStations === "function") loadStations();
-          if (currentStationId === effectiveId) loadStationDetails(effectiveId);
+          if (typeof loadStations === "function") loadStations(true);
+          if (currentStationId === effectiveId) loadStationDetails(effectiveId, true);
         } else {
           if (errBox) {
             errBox.innerText = data.error || "Failed to update station settings";
@@ -3945,24 +4150,77 @@ export function renderDashboardHtml(): string {
     function onDeleteStationBtnClick(btn) {
       const stationId = btn.getAttribute("data-station");
       if (!stationId) return;
-      deleteStationPrompt(stationId);
+      openRemoveStationModal(stationId);
     }
 
     function editStationConfig(stationId) {
       openEditStationModal(stationId);
     }
 
-    async function deleteStationPrompt(stationId) {
-      if (!confirm("Are you sure you want to delete station '" + stationId + "' from the fleet?" + String.fromCharCode(10, 10) + "This will remove the station registration and device token.")) {
+    function openRemoveStationFromBanner() {
+      if (!currentStationId) return;
+      if (!getAdminToken()) {
+        openSettingsModal();
+        const loginErr = document.getElementById("adminLoginError");
+        if (loginErr) {
+          loginErr.innerText = "Please log in with administrator credentials to remove a station.";
+          loginErr.style.display = "block";
+        }
         return;
       }
+      openRemoveStationModal(currentStationId);
+    }
 
-      const purgeData = confirm([
-        "Do you also want to permanently delete all historical measurements, Wi-Fi scans, and Bluetooth records collected by '" + stationId + "'?",
-        "",
-        "- OK: Purge all measurements and records",
-        "- Cancel: Delete station registration only (keep records)"
-      ].join(String.fromCharCode(10)));
+    let pendingRemoveStationId = "";
+
+    function openRemoveStationModal(stationId) {
+      if (!stationId) return;
+      pendingRemoveStationId = stationId;
+      const modal = document.getElementById("removeStationModal");
+      if (!modal) return;
+      const badge = document.getElementById("removeStationIdBadge");
+      const nameEl = document.getElementById("removeStationNameText");
+      const errBox = document.getElementById("removeStationError");
+      if (badge) badge.innerText = stationId;
+      if (nameEl) nameEl.innerText = stationId;
+      if (errBox) errBox.style.display = "none";
+
+      const radios = document.querySelectorAll('input[name="removeStationMode"]');
+      radios.forEach(function(r) {
+        r.checked = (r.value === "hide");
+      });
+
+      modal.classList.add("active");
+      document.body.style.overflow = "hidden";
+    }
+
+    function closeRemoveStationModal() {
+      const modal = document.getElementById("removeStationModal");
+      if (modal) {
+        modal.classList.remove("active");
+        document.body.style.overflow = "";
+      }
+    }
+
+    function onRemoveStationBackdropClick(e) {
+      if (e.target && e.target.id === "removeStationModal") {
+        closeRemoveStationModal();
+      }
+    }
+
+    async function submitRemoveStationModal() {
+      const stationId = pendingRemoveStationId;
+      if (!stationId) return;
+      const selected = document.querySelector('input[name="removeStationMode"]:checked');
+      const mode = selected ? selected.value : "hide";
+      const errBox = document.getElementById("removeStationError");
+      const btn = document.getElementById("removeStationConfirmBtn");
+
+      if (errBox) errBox.style.display = "none";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = "Removing...";
+      }
 
       try {
         const res = await fetch(API_BASE + "/api/admin/station/delete", {
@@ -3970,22 +4228,131 @@ export function renderDashboardHtml(): string {
           headers: getAdminAuthHeaders(),
           body: JSON.stringify({
             station_id: stationId,
+            mode: mode
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          closeRemoveStationModal();
+          if (currentStationId === stationId) {
+            currentStationId = "";
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState({}, "", basePath);
+            }
+          }
+          if (typeof loadAdminOverview === "function" && getAdminToken()) loadAdminOverview();
+          loadStations(true);
+        } else {
+          if (errBox) {
+            errBox.innerText = data.error || "Failed to remove station";
+            errBox.style.display = "block";
+          }
+        }
+      } catch (err) {
+        if (errBox) {
+          errBox.innerText = "Failed to communicate with admin endpoint.";
+          errBox.style.display = "block";
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = "Remove Station";
+        }
+      }
+    }
+
+    let pendingRemoveNetwork = { stationId: "", ssid: "" };
+
+    function onRemoveNetworkBtnClick(btn) {
+      const ssid = btn.getAttribute("data-ssid");
+      if (!ssid || !currentStationId) return;
+      if (!getAdminToken()) {
+        openSettingsModal();
+        const loginErr = document.getElementById("adminLoginError");
+        if (loginErr) {
+          loginErr.innerText = "Please log in with administrator credentials to remove a monitored network.";
+          loginErr.style.display = "block";
+        }
+        return;
+      }
+      openRemoveNetworkModal(currentStationId, ssid);
+    }
+
+    function openRemoveNetworkModal(stationId, ssid) {
+      pendingRemoveNetwork = { stationId: stationId, ssid: ssid };
+      const modal = document.getElementById("removeNetworkModal");
+      if (!modal) return;
+      const ssidEl = document.getElementById("removeNetworkSsidText");
+      const stEl = document.getElementById("removeNetworkStationText");
+      const purgeChk = document.getElementById("removeNetworkPurgeCheckbox");
+      const errBox = document.getElementById("removeNetworkError");
+      if (ssidEl) ssidEl.innerText = ssid;
+      if (stEl) stEl.innerText = stationId;
+      if (purgeChk) purgeChk.checked = false;
+      if (errBox) errBox.style.display = "none";
+      modal.classList.add("active");
+      document.body.style.overflow = "hidden";
+    }
+
+    function closeRemoveNetworkModal() {
+      const modal = document.getElementById("removeNetworkModal");
+      if (modal) {
+        modal.classList.remove("active");
+        document.body.style.overflow = "";
+      }
+    }
+
+    function onRemoveNetworkBackdropClick(e) {
+      if (e.target && e.target.id === "removeNetworkModal") {
+        closeRemoveNetworkModal();
+      }
+    }
+
+    async function submitRemoveNetworkModal() {
+      const { stationId, ssid } = pendingRemoveNetwork;
+      if (!stationId || !ssid) return;
+      const purgeChk = document.getElementById("removeNetworkPurgeCheckbox");
+      const purgeData = purgeChk ? !!purgeChk.checked : false;
+      const errBox = document.getElementById("removeNetworkError");
+      const btn = document.getElementById("removeNetworkConfirmBtn");
+
+      if (errBox) errBox.style.display = "none";
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = "Removing...";
+      }
+
+      try {
+        const res = await fetch(API_BASE + "/api/admin/station/network/delete", {
+          method: "POST",
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({
+            station_id: stationId,
+            ssid: ssid,
             purge_data: purgeData
           })
         });
         const data = await res.json();
         if (res.ok && data.success) {
-          if (currentStationId === stationId) {
-            currentStationId = "";
-          }
-          alert(data.message || "Station deleted successfully!");
-          loadAdminOverview();
-          loadStations();
+          closeRemoveNetworkModal();
+          loadStationDetails(stationId, true);
+          if (typeof loadAdminOverview === "function" && getAdminToken()) loadAdminOverview();
         } else {
-          alert("Error deleting station: " + (data.error || "Unknown error"));
+          if (errBox) {
+            errBox.innerText = data.error || "Failed to remove network";
+            errBox.style.display = "block";
+          }
         }
       } catch (err) {
-        alert("Failed to communicate with admin endpoint.");
+        if (errBox) {
+          errBox.innerText = "Failed to communicate with admin endpoint.";
+          errBox.style.display = "block";
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = "Remove Network";
+        }
       }
     }
 
@@ -4475,10 +4842,10 @@ export function renderDashboardHtml(): string {
       return "";
     }
 
-    async function loadStations() {
+    async function loadStations(forceRefresh) {
       try {
         const reqStation = getRequestedStationId();
-        const res = await fetch(API_BASE + "/api/stations");
+        const res = await fetch(API_BASE + "/api/stations", forceRefresh ? { cache: "no-cache" } : undefined);
         const data = await res.json();
         const select = document.getElementById("stationSelect");
         select.innerHTML = "";
@@ -4490,12 +4857,21 @@ export function renderDashboardHtml(): string {
             opt.innerText = reqStation;
             select.appendChild(opt);
             currentStationId = reqStation;
-            loadStationDetails(reqStation);
+            loadStationDetails(reqStation, !!forceRefresh);
             return;
           }
+          currentStationId = "";
           select.innerHTML = "<option value=''>No stations found</option>";
           document.getElementById("stTitle").innerText = "No Stations Registered";
           document.getElementById("stDesc").innerText = "Provision an ESP32 via captive portal to begin monitoring.";
+          const stBadge = document.getElementById("stStatusBadge");
+          const stText = document.getElementById("stStatusText");
+          if (stBadge) stBadge.className = "status-badge offline";
+          if (stText) stText.innerText = "None";
+          const netContainer = document.getElementById("networksContainer");
+          if (netContainer) netContainer.innerHTML = "<div class='card' style='grid-column: 1/-1;'><p style='color:var(--text-muted);'>No active stations on dashboard.</p></div>";
+          const diagContainer = document.getElementById("diagnosticsContainer");
+          if (diagContainer) diagContainer.innerHTML = "";
           return;
         }
 
@@ -4531,7 +4907,7 @@ export function renderDashboardHtml(): string {
         }
 
         if (currentStationId) {
-          loadStationDetails(currentStationId);
+          loadStationDetails(currentStationId, !!forceRefresh);
         }
       } catch (err) {
         console.error("Failed to load stations:", err);
@@ -4793,17 +5169,43 @@ export function renderDashboardHtml(): string {
                 }
               }
 
+              const netTs = net.timestamp || 0;
+              const netDiffSec = netTs > 0 ? Math.max(0, nowSec - netTs) : Infinity;
+              const isNetStale = netTs <= 0 || netDiffSec > 45 * 60;
+              const isNetVeryOld = netTs <= 0 || netDiffSec > 24 * 3600;
+              const netLastSeenText = netTs > 0 ? formatLastSeen(netTs) : "Unknown";
+              const netLastSeenExact = netTs > 0 ? new Date(netTs * 1000).toLocaleString() : "No timestamp recorded";
+
+              let netBadgeClass = "offline";
+              let netBadgeText = net.status || "unknown";
+              let netBadgeTitle = "Last seen: " + netLastSeenExact;
+              if (isNetStale) {
+                netBadgeClass = isNetVeryOld ? "offline" : "warn";
+                netBadgeText = "Not Seen";
+                netBadgeTitle = "Not seen since " + netLastSeenExact + " (last status: " + (net.status || "unknown") + ")";
+              } else if (net.status === "connected") {
+                netBadgeClass = "online";
+                netBadgeText = "connected";
+              }
+              const lastSeenColor = isNetStale ? (isNetVeryOld ? "#ef4444" : "#f59e0b") : "var(--text-muted)";
+
               card.innerHTML = \`
                 <div class="card-header">
                   <div>
-                    <div class="card-title">\${net.ssid}</div>
+                    <div class="card-title">\${escapeHtml(net.ssid)}</div>
                     <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">
-                      BSSID: \${net.bssid || "N/A"} | Ch \${net.channel || "?"}
+                      BSSID: \${escapeHtml(net.bssid || "N/A")} | Ch \${net.channel || "?"}
+                    </div>
+                    <div style="font-size:0.74rem; color:\${lastSeenColor}; margin-top:2px;" title="\${escapeHtml(netLastSeenExact)}">
+                      Last seen: \${escapeHtml(netLastSeenText)}
                     </div>
                   </div>
-                  <span class="status-badge \${net.status === 'connected' ? 'online' : 'offline'}" style="font-size:0.7rem; padding:0.15rem 0.5rem;">
-                    \${net.status}
-                  </span>
+                  <div style="display:flex; align-items:center; gap:0.4rem;">
+                    <span class="status-badge \${netBadgeClass}" style="font-size:0.7rem; padding:0.15rem 0.5rem;" title="\${escapeHtml(netBadgeTitle)}">
+                      \${escapeHtml(netBadgeText)}
+                    </span>
+                    <button type="button" class="net-remove-btn" data-ssid="\${escapeHtml(net.ssid)}" onclick="event.stopPropagation(); onRemoveNetworkBtnClick(this);" title="Remove network from dashboard">✕</button>
+                  </div>
                 </div>
 
                 <div class="metrics-summary" style="grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));">

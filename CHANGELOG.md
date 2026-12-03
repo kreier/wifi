@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.14] - 2026-12-03
+
+### Added & Enhanced (Web Dashboard & Worker Backend; Firmware remains v1.1.13)
+- **Stale Network Detection & Last-Seen Indicator (`frontend.ts`)**:
+  - Updated monitored Wi-Fi network cards so entries not seen for more than 45 minutes no longer display a misleading green `connected` badge, switching instead to `Not Seen` (amber warning up to 24 hours, red offline after 24 hours) with full timestamp tooltips.
+  - Added a `Last seen: ...` indicator directly in each monitored network card header.
+- **Dashboard & Database Removal with Automatic Re-Add (`frontend.ts`, `admin.ts`, `db.ts`, `telemetry.ts`, `api.ts`, `0014_station_visibility.sql`)**:
+  - Added a remove button (`✕`) on each monitored Wi-Fi network card with a modal to remove the network from the dashboard (`station_latest_measurements`) and optionally purge all historical measurements, daily summaries, and diagnostics for that SSID from the database; any future telemetry submitted for that network (or a newly monitored network) automatically adds it back.
+  - Added a `🗑️ Remove` button on the station banner and a 3-mode removal modal (also used in **Settings → Stations**) to hide a station from the dashboard (keeping historical data), hide and purge all telemetry data while retaining its device token for automatic rejoin on future `POST /data` uploads, or permanently delete the station and revoke its token.
+  - Added a **Removed / Archived Stations** drawer in **Settings → Stations** with one-click **Restore** or permanent deletion.
+
 ## [1.1.13] - 2026-12-02
 
 ### Fixed (ESP32 Heap Safety, TLS Upload Reliability & USB Inspector)

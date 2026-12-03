@@ -54,6 +54,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   // Auto-sync station name & description if changed in captive portal
   // Skip when pending_config_enc is queued so an admin rename/edit isn't reverted before the station syncs it.
   let wasRenamed = false;
+  const wasHidden = Boolean(station.is_hidden);
   if (!station.pending_config_enc) {
     for (const c of cycles) {
       if (c.station_id && c.station_id.trim() && c.station_id.trim() !== station.station_id) {
@@ -280,7 +281,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   });
 
   // 4. Incrementally patch overview cache (avoids full 10-table D1 rebuild on next UI poll!)
-  if (wasRenamed) {
+  if (wasRenamed || wasHidden) {
     invalidateMemoryCache(station.station_id);
     await db.invalidateOverviewCache(station.station_id);
   } else {

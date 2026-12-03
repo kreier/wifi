@@ -23,19 +23,46 @@ export class Database {
     return result;
   }
 
+  private async ensureVisibilityColumn(): Promise<void> {
+    try {
+      await this.db.prepare("ALTER TABLE stations ADD COLUMN is_hidden INTEGER DEFAULT 0").run();
+    } catch (e: any) {
+      const msg = String(e?.message || e || "");
+      if (!msg.toLowerCase().includes("duplicate column")) {
+        throw e;
+      }
+    }
+  }
+
+  private async runWithVisibilityColumn<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e: any) {
+      const msg = String(e?.message || e || "").toLowerCase();
+      if (msg.includes("no such column") && msg.includes("is_hidden")) {
+        await this.ensureVisibilityColumn();
+        return await fn();
+      }
+      throw e;
+    }
+  }
+
   async upsertStation(stationId: string, description: string, deviceToken: string): Promise<void> {
     const now = Math.floor(Date.now() / 1000);
-    await this.db
-      .prepare(`
-        INSERT INTO stations (station_id, description, device_token, created_at, last_seen)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(station_id) DO UPDATE SET
-          description = excluded.description,
-          device_token = excluded.device_token,
-          last_seen = excluded.last_seen
-      `)
-      .bind(stationId, description, deviceToken, now, now)
-      .run();
+    await this.runWithVisibilityColumn(async () => {
+      await this.db
+        .prepare(`
+          INSERT INTO stations (station_id, description, device_token, created_at, last_seen, is_hidden)
+          VALUES (?, ?, ?, ?, ?, 0)
+          ON CONFLICT(station_id) DO UPDATE SET
+            description = excluded.description,
+            device_token = excluded.device_token,
+            last_seen = excluded.last_seen,
+            is_hidden = 0
+        `)
+        .bind(stationId, description, deviceToken, now, now)
+        .run();
+    });
   }
 
   async renameStation(oldId: string, newId: string): Promise<void> {
@@ -71,30 +98,33 @@ export class Database {
     timestamp: number,
     meta?: { firmware_version?: string; board_type?: string; battery_mv?: number }
   ): Promise<void> {
-    if (meta && (meta.firmware_version || meta.board_type || meta.battery_mv !== undefined)) {
-      await this.db
-        .prepare(`
-          UPDATE stations SET
-            last_seen = ?,
-            firmware_version = COALESCE(?, firmware_version),
-            board_type = COALESCE(?, board_type),
-            battery_mv = COALESCE(?, battery_mv)
-          WHERE station_id = ?
-        `)
-        .bind(
-          timestamp,
-          meta.firmware_version ?? null,
-          meta.board_type ?? null,
-          meta.battery_mv ?? null,
-          stationId
-        )
-        .run();
-    } else {
-      await this.db
-        .prepare("UPDATE stations SET last_seen = ? WHERE station_id = ?")
-        .bind(timestamp, stationId)
-        .run();
-    }
+    await this.runWithVisibilityColumn(async () => {
+      if (meta && (meta.firmware_version || meta.board_type || meta.battery_mv !== undefined)) {
+        await this.db
+          .prepare(`
+            UPDATE stations SET
+              last_seen = ?,
+              is_hidden = 0,
+              firmware_version = COALESCE(?, firmware_version),
+              board_type = COALESCE(?, board_type),
+              battery_mv = COALESCE(?, battery_mv)
+            WHERE station_id = ?
+          `)
+          .bind(
+            timestamp,
+            meta.firmware_version ?? null,
+            meta.board_type ?? null,
+            meta.battery_mv ?? null,
+            stationId
+          )
+          .run();
+      } else {
+        await this.db
+          .prepare("UPDATE stations SET last_seen = ?, is_hidden = 0 WHERE station_id = ?")
+          .bind(timestamp, stationId)
+          .run();
+      }
+    });
   }
 
   async insertMeasurements(measurements: MeasurementRecord[]): Promise<number> {
@@ -282,39 +312,21 @@ export class Database {
   }
 
   async listStations(): Promise<StationRecord[]> {
-    const result = await this.db
-      .prepare("SELECT station_id, description, created_at, last_seen, firmware_version, board_type, battery_mv, is_canary, target_version FROM stations ORDER BY last_seen DESC")
-      .all<StationRecord>();
-    return result.results;
+    return await this.runWithVisibilityColumn(async () => {
+      const result = await this.db
+        .prepare("SELECT station_id, description, created_at, last_seen, firmware_version, board_type, battery_mv, is_canary, target_version FROM stations WHERE COALESCE(is_hidden, 0) = 0 ORDER BY last_seen DESC")
+        .all<StationRecord>();
+      return result.results;
+    });
   }
 
   async getLatestMeasurements(stationId: string): Promise<MeasurementRecord[]> {
-    // 1. Fast path: lookup from station_latest_measurements (1-3 rows read)
     const fastResult = await this.db
       .prepare("SELECT * FROM station_latest_measurements WHERE station_id = ? ORDER BY ssid ASC")
       .bind(stationId)
       .all<MeasurementRecord>();
 
-    if (fastResult.results && fastResult.results.length > 0) {
-      return fastResult.results;
-    }
-
-    // 2. Fallback to legacy query if fast table has not been populated yet
-    const result = await this.db
-      .prepare(`
-        SELECT m.* FROM measurements m
-        INNER JOIN (
-          SELECT ssid, MAX(timestamp) as max_time
-          FROM measurements
-          WHERE station_id = ?
-          GROUP BY ssid
-        ) latest ON m.ssid = latest.ssid AND m.timestamp = latest.max_time
-        WHERE m.station_id = ?
-        ORDER BY m.ssid ASC
-      `)
-      .bind(stationId, stationId)
-      .all<MeasurementRecord>();
-    return result.results;
+    return fastResult.results || [];
   }
 
   async getLatestSurveyWithTimestamp(stationId: string): Promise<{ timestamp: number | null; scan_duration_ms: number | null; surveys: ScanSurveyRecord[] }> {
@@ -1441,29 +1453,78 @@ export class Database {
     }
   }
 
-  async deleteStation(stationId: string, purgeData: boolean = true): Promise<void> {
+  async setStationHidden(stationId: string, hidden: boolean): Promise<void> {
     if (!stationId) return;
+    await this.runWithVisibilityColumn(async () => {
+      await this.db
+        .prepare("UPDATE stations SET is_hidden = ? WHERE station_id = ?")
+        .bind(hidden ? 1 : 0, stationId)
+        .run();
+    });
+    await this.invalidateOverviewCache(stationId);
+  }
 
+  async deleteStationNetwork(stationId: string, ssid: string, purgeData: boolean = false): Promise<void> {
+    if (!stationId || !ssid) return;
     if (purgeData) {
       const stmts = [
-        this.db.prepare("DELETE FROM stations WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM measurements WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_latest_measurements WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_latest_scan WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_discovered_aps WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_channel_scans WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_network_diagnostics WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_network_diagnostics_history WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_battery_history WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_latest_bluetooth WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM daily_summaries WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM daily_30min_summaries WHERE station_id = ?").bind(stationId),
-        this.db.prepare("DELETE FROM station_overview_cache WHERE station_id = ?").bind(stationId)
+        this.db.prepare("DELETE FROM station_latest_measurements WHERE station_id = ? AND ssid = ?").bind(stationId, ssid),
+        this.db.prepare("DELETE FROM measurements WHERE station_id = ? AND ssid = ?").bind(stationId, ssid),
+        this.db.prepare("DELETE FROM daily_summaries WHERE station_id = ? AND ssid = ?").bind(stationId, ssid),
+        this.db.prepare("DELETE FROM station_network_diagnostics WHERE station_id = ? AND ssid = ?").bind(stationId, ssid),
+        this.db.prepare("DELETE FROM station_network_diagnostics_history WHERE station_id = ? AND ssid = ?").bind(stationId, ssid)
       ];
       await this.db.batch(stmts);
     } else {
-      await this.db.prepare("DELETE FROM stations WHERE station_id = ?").bind(stationId).run();
+      await this.db
+        .prepare("DELETE FROM station_latest_measurements WHERE station_id = ? AND ssid = ?")
+        .bind(stationId, ssid)
+        .run();
+    }
+    await this.invalidateOverviewCache(stationId);
+  }
+
+  async deleteStation(
+    stationId: string,
+    options: boolean | { purgeData?: boolean; keepToken?: boolean } = true
+  ): Promise<void> {
+    if (!stationId) return;
+
+    const purgeData = typeof options === "boolean" ? options : (options.purgeData ?? true);
+    const keepToken = typeof options === "boolean" ? false : (options.keepToken ?? true);
+
+    const dataPurgeStmts = purgeData
+      ? [
+          this.db.prepare("DELETE FROM measurements WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_latest_measurements WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_latest_scan WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_discovered_aps WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_channel_scans WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_network_diagnostics WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_network_diagnostics_history WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_battery_history WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_latest_bluetooth WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM daily_summaries WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM daily_30min_summaries WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_overview_cache WHERE station_id = ?").bind(stationId)
+        ]
+      : [];
+
+    if (keepToken) {
+      await this.runWithVisibilityColumn(async () => {
+        const stmts = [
+          this.db.prepare("UPDATE stations SET is_hidden = 1 WHERE station_id = ?").bind(stationId),
+          ...dataPurgeStmts
+        ];
+        await this.db.batch(stmts);
+      });
+    } else {
+      const stmts = [
+        this.db.prepare("DELETE FROM stations WHERE station_id = ?").bind(stationId),
+        ...dataPurgeStmts
+      ];
+      await this.db.batch(stmts);
     }
     await this.invalidateOverviewCache(stationId);
   }

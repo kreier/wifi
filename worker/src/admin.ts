@@ -208,7 +208,8 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
           }))
         },
         fleet_summary: {
-          total_stations: stationStats.length,
+          total_stations: stationStats.filter(st => !st.is_hidden).length,
+          archived_stations: stationStats.filter(st => !!st.is_hidden).length,
           total_measurements: totalMeasurements,
           earliest_timestamp: fleetMinTs,
           latest_timestamp: fleetMaxTs,
@@ -366,25 +367,93 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
     }
   }
 
-  // 6. Delete Station
+  // 6. Delete / Remove Station
   if (subPath === "station/delete" && request.method === "POST") {
     try {
       const body = await request.json() as any;
       const stationId = (body.station_id || "").trim();
-      const purgeData = body.purge_data !== false; // Default true
+      const mode = typeof body.mode === "string" ? body.mode.trim().toLowerCase() : "";
 
       if (!stationId) {
         return jsonResponse({ error: "Missing required station_id" }, 400);
       }
 
-      await db.deleteStation(stationId, purgeData);
+      let purgeData = body.purge_data !== false;
+      let keepToken = true;
+      if (mode === "hide") {
+        purgeData = false;
+        keepToken = true;
+      } else if (mode === "purge") {
+        purgeData = true;
+        keepToken = true;
+      } else if (mode === "permanent" || body.permanent === true) {
+        purgeData = body.purge_data !== false;
+        keepToken = false;
+      }
+
+      await db.deleteStation(stationId, { purgeData, keepToken });
       invalidateMemoryCache(stationId);
+
+      let msg = `Station '${stationId}' removed from dashboard`;
+      if (!keepToken) {
+        msg = `Station '${stationId}' permanently deleted${purgeData ? " along with all telemetry data" : ""}`;
+      } else if (purgeData) {
+        msg = `Station '${stationId}' removed from dashboard and all telemetry data purged (will auto-rejoin if it transmits again)`;
+      } else {
+        msg = `Station '${stationId}' removed from dashboard (historical data kept; will auto-rejoin if it transmits again)`;
+      }
+
       return jsonResponse({
         success: true,
-        message: `Station '${stationId}' ${purgeData ? "and all its telemetry" : ""} deleted successfully`
+        mode: mode || (keepToken ? (purgeData ? "purge" : "hide") : "permanent"),
+        message: msg
       });
     } catch (e: any) {
       return jsonResponse({ error: e.message || "Failed to delete station" }, 500);
+    }
+  }
+
+  // 6b. Restore Hidden / Archived Station
+  if (subPath === "station/restore" && request.method === "POST") {
+    try {
+      const body = await request.json() as any;
+      const stationId = (body.station_id || "").trim();
+      if (!stationId) {
+        return jsonResponse({ error: "Missing required station_id" }, 400);
+      }
+      await db.setStationHidden(stationId, false);
+      invalidateMemoryCache(stationId);
+      return jsonResponse({
+        success: true,
+        message: `Station '${stationId}' restored to dashboard`
+      });
+    } catch (e: any) {
+      return jsonResponse({ error: e.message || "Failed to restore station" }, 500);
+    }
+  }
+
+  // 6c. Remove Monitored Network (SSID) from Station Dashboard / Database
+  if (subPath === "station/network/delete" && request.method === "POST") {
+    try {
+      const body = await request.json() as any;
+      const stationId = (body.station_id || "").trim();
+      const ssid = (body.ssid || "").trim();
+      const purgeData = body.purge_data === true;
+
+      if (!stationId || !ssid) {
+        return jsonResponse({ error: "Missing required station_id or ssid" }, 400);
+      }
+
+      await db.deleteStationNetwork(stationId, ssid, purgeData);
+      invalidateMemoryCache(stationId);
+      return jsonResponse({
+        success: true,
+        message: purgeData
+          ? `Network '${ssid}' removed from '${stationId}' and purged from database`
+          : `Network '${ssid}' removed from '${stationId}' dashboard (historical data kept)`
+      });
+    } catch (e: any) {
+      return jsonResponse({ error: e.message || "Failed to remove monitored network" }, 500);
     }
   }
 

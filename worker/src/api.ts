@@ -480,7 +480,7 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
   // 3. Cache Miss: Query optimized minimal 24h raw window + 28d 30-min summaries
   const station = await db.getStationById(stationId);
 
-  if (!station) {
+  if (!station || station.is_hidden) {
     return new Response(JSON.stringify({ error: "Station not found" }), {
       status: 404,
       headers: {
