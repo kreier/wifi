@@ -175,6 +175,7 @@ private:
         bool hasBatt = false;
         int16_t battery = -1;
         String sensorText;
+        int8_t protoBle5Hint = 0; // 1: BLE 5.x profile, -1: BLE 4.x legacy/sensor, 0: neutral
     };
 
     static String formatAddrType(uint8_t addrType, const uint8_t* nativeAddr) {
@@ -364,13 +365,14 @@ private:
             }
 
             for (const auto &mm : merged) {
-                bool isBle5 = (!mm.isLegacy || mm.maxPlen > 31 ||
+                bool hwBle5 = (!mm.isLegacy ||
                                mm.priPhy == ESP_BLE_GAP_PHY_CODED ||
                                mm.secPhy == ESP_BLE_GAP_PHY_2M ||
                                mm.secPhy == ESP_BLE_GAP_PHY_CODED ||
                                mm.isPeriodic);
 
                 BleDeviceRecord rec = buildRecord(mm.addrStr, mm.addrType, mm.rssi, mm.maxPlen, mm.ctx);
+                bool isBle5 = hwBle5 || (mm.ctx.protoBle5Hint > 0) || (mm.ctx.protoBle5Hint == 0 && mm.maxPlen > 31);
                 rec.ble_ver = isBle5 ? "BLE 5.x" : "BLE 4.x";
                 rec.pdu = mm.isLegacy ? "Legacy" : (mm.isPeriodic ? "Periodic" : "Extended");
                 if (mm.isLegacy && mm.priPhy == ESP_BLE_GAP_PHY_1M && mm.secPhy == 0) {
@@ -388,6 +390,9 @@ private:
         }
 #else
         pBLEScan->setActiveScan(activeBleScan);
+#if defined(CONFIG_NIMBLE_ENABLED)
+        pBLEScan->setDuplicateFilter(true);
+#endif
         pBLEScan->setInterval(100);
         pBLEScan->setWindow(99);
 
@@ -426,8 +431,10 @@ private:
                 parseBlePayload(payload, payloadLen, addrStr, ctx);
 
                 BleDeviceRecord rec = buildRecord(addrStr, addrTypeStr, dev.getRSSI(), (uint16_t)payloadLen, ctx);
-                rec.ble_ver = "BLE 4.x";
-                rec.pdu = "Legacy";
+                bool hwBle5 = !dev.isLegacyAdvertisement();
+                bool isBle5 = hwBle5 || (ctx.protoBle5Hint > 0) || (ctx.protoBle5Hint == 0 && payloadLen > 31);
+                rec.ble_ver = isBle5 ? "BLE 5.x" : "BLE 4.x";
+                rec.pdu = hwBle5 ? "Extended" : "Legacy";
                 rec.phy = "1M";
                 dedupPush(uniqueDevices, rec);
             }
@@ -493,6 +500,9 @@ private:
         if (addrStr.startsWith("58:2D:34") && (ctx.vendor == "Generic" || ctx.vendor == "Unknown")) {
             ctx.vendor = "Xiaomi/Qingping";
             if (ctx.category == "other") ctx.category = "sensor";
+        }
+        if (ctx.hasTemp || ctx.hasHum || addrStr.startsWith("58:2D:34")) {
+            ctx.protoBle5Hint = -1;
         }
 
         char fpBuf[72];
@@ -715,7 +725,7 @@ private:
                 for (size_t s = 0; s + 1 < dataLen; s += 2) {
                     uint16_t uuid = adData[s] | (adData[s + 1] << 8);
                     if (ctx.primaryServiceUuid == 0) ctx.primaryServiceUuid = uuid;
-                    classifyServiceUuid(uuid, ctx.vendor, ctx.category, ctx.devName);
+                    classifyServiceUuid(uuid, ctx.vendor, ctx.category, ctx.devName, ctx.protoBle5Hint);
                 }
             } else if (adType == 0x16 && dataLen >= 2) {
                 uint16_t sUuid = adData[0] | (adData[1] << 8);
@@ -733,7 +743,7 @@ private:
                         ctx.devName = "Eddystone URL/TLM";
                     }
                 } else {
-                    classifyServiceUuid(sUuid, ctx.vendor, ctx.category, ctx.devName);
+                    classifyServiceUuid(sUuid, ctx.vendor, ctx.category, ctx.devName, ctx.protoBle5Hint);
                     if (dataLen > 2) {
                         parseEnvironmentalServiceData(sUuid, adData + 2, dataLen - 2, ctx);
                     }
@@ -748,55 +758,66 @@ private:
                         uint8_t appleType = adData[2];
                         if (appleType == 0x02 && dataLen >= 25) {
                             ctx.category = "beacon";
+                            ctx.protoBle5Hint = -1;
                             uint16_t major = (adData[20] << 8) | adData[21];
                             uint16_t minor = (adData[22] << 8) | adData[23];
                             char bBuf[32];
                             snprintf(bBuf, sizeof(bBuf), "IBEACON:%u:%u", major, minor);
                             ctx.beaconId = String(bBuf);
                             if (ctx.devName.isEmpty()) ctx.devName = "iBeacon";
-                        } else if (appleType == 0x12) {
-                            ctx.category = "beacon";
-                            if (ctx.devName.isEmpty()) ctx.devName = "Apple Find My / AirTag";
-                            if (dataLen >= 7) {
-                                char bBuf[32];
-                                snprintf(bBuf, sizeof(bBuf), "AIRTAG:%02X%02X%02X%02X",
-                                         adData[3], adData[4], adData[5], adData[6]);
-                                ctx.beaconId = String(bBuf);
+                        } else {
+                            if (ctx.protoBle5Hint == 0) ctx.protoBle5Hint = 1;
+                            if (appleType == 0x12) {
+                                ctx.category = "beacon";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple Find My / AirTag";
+                                if (dataLen >= 7) {
+                                    char bBuf[32];
+                                    snprintf(bBuf, sizeof(bBuf), "AIRTAG:%02X%02X%02X%02X",
+                                             adData[3], adData[4], adData[5], adData[6]);
+                                    ctx.beaconId = String(bBuf);
+                                }
+                            } else if (appleType == 0x16) {
+                                ctx.category = "beacon";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple Find My Accessory";
+                            } else if (appleType == 0x10) {
+                                ctx.category = "smartphone";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple Nearby Info";
+                            } else if (appleType == 0x07) {
+                                ctx.category = "audio";
+                                if (ctx.devName.isEmpty()) ctx.devName = "AirPods / Beats";
+                            } else if (appleType == 0x05) {
+                                ctx.category = "smartphone";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple AirDrop";
+                            } else if (appleType == 0x09) {
+                                ctx.category = "audio";
+                                if (ctx.devName.isEmpty()) ctx.devName = "AirPlay Target";
+                            } else if (appleType == 0x0C) {
+                                ctx.category = "smartphone";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple Handoff";
+                            } else if (ctx.category == "other") {
+                                ctx.category = "smartphone";
+                                if (ctx.devName.isEmpty()) ctx.devName = "Apple Device";
                             }
-                        } else if (appleType == 0x10) {
-                            ctx.category = "smartphone";
-                            if (ctx.devName.isEmpty()) ctx.devName = "Apple Nearby Info";
-                        } else if (appleType == 0x07) {
-                            ctx.category = "audio";
-                            if (ctx.devName.isEmpty()) ctx.devName = "AirPods / Beats";
-                        } else if (appleType == 0x05) {
-                            ctx.category = "smartphone";
-                            if (ctx.devName.isEmpty()) ctx.devName = "Apple AirDrop";
-                        } else if (appleType == 0x09) {
-                            ctx.category = "audio";
-                            if (ctx.devName.isEmpty()) ctx.devName = "AirPlay Target";
-                        } else if (appleType == 0x0C) {
-                            ctx.category = "smartphone";
-                            if (ctx.devName.isEmpty()) ctx.devName = "Apple Handoff";
-                        } else if (ctx.category == "other") {
-                            ctx.category = "smartphone";
-                            if (ctx.devName.isEmpty()) ctx.devName = "Apple Device";
                         }
                     } else if (ctx.category == "other") {
                         ctx.category = "smartphone";
+                        if (ctx.protoBle5Hint == 0) ctx.protoBle5Hint = 1;
                         if (ctx.devName.isEmpty()) ctx.devName = "Apple Device";
                     }
                 } else if (ctx.companyId == 0x0006) {
                     ctx.vendor = "Microsoft";
                     ctx.category = "computer";
+                    if (ctx.protoBle5Hint == 0) ctx.protoBle5Hint = 1;
                     if (ctx.devName.isEmpty()) ctx.devName = (dataLen >= 4 && adData[2] == 0x01 && adData[3] == 0x09) ? "Windows CDP / Nearby" : "Windows / Swift Pair";
                 } else if (ctx.companyId == 0x00E0) {
                     ctx.vendor = "Google";
                     ctx.category = "smartphone";
+                    if (ctx.protoBle5Hint == 0) ctx.protoBle5Hint = 1;
                     if (ctx.devName.isEmpty()) ctx.devName = "Google Fast Pair / Android";
                 } else if (ctx.companyId == 0x0075) {
                     ctx.vendor = "Samsung";
                     ctx.category = "smartphone";
+                    if (ctx.protoBle5Hint == 0) ctx.protoBle5Hint = 1;
                     if (ctx.devName.isEmpty()) ctx.devName = "Samsung Galaxy / SmartThings";
                 } else if (ctx.companyId == 0x038F) {
                     ctx.vendor = "Xiaomi";
@@ -825,7 +846,7 @@ private:
         }
     }
 
-    static void classifyServiceUuid(uint16_t uuid, String &vendor, String &category, String &devName) {
+    static void classifyServiceUuid(uint16_t uuid, String &vendor, String &category, String &devName, int8_t &protoBle5Hint) {
         switch (uuid) {
             case 0x180D:
                 category = "wearable";
@@ -840,23 +861,31 @@ private:
                 break;
             case 0x181A:
                 category = "sensor";
+                protoBle5Hint = -1;
                 break;
             case 0xFE95:
             case 0xFDCD:
                 vendor = "Xiaomi/Qingping";
                 category = "sensor";
+                protoBle5Hint = -1;
                 break;
             case 0xFCD2:
                 category = "sensor";
+                protoBle5Hint = -1;
+                break;
+            case 0xFFE0:
+                if (protoBle5Hint == 0) protoBle5Hint = -1;
                 break;
             case 0xFFF6:
                 category = "beacon";
+                if (protoBle5Hint == 0) protoBle5Hint = 1;
                 if (devName.isEmpty()) devName = "Matter BLE Commissioning";
                 break;
             case 0xFE2C:
             case 0xFEF3:
                 vendor = "Google";
                 category = "smartphone";
+                if (protoBle5Hint == 0) protoBle5Hint = 1;
                 if (devName.isEmpty()) devName = "Google Fast Pair";
                 break;
             case 0xFD6F:
