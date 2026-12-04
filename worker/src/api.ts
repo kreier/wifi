@@ -20,7 +20,8 @@ import { Database } from "./db";
 const ISOLATE_CACHE = new Map<string, { cachedAt: number; data: string }>();
 const HISTORY_CACHE = new Map<string, { cachedAt: number; data: string }>();
 let STATIONS_CACHE: { cachedAt: number; data: string } | null = null;
-const CACHE_TTL_SEC = 21600; // 6 hours — kept fresh incrementally on every /data telemetry POST
+const ISOLATE_CACHE_TTL_SEC = 15; // 15 seconds L1 per-isolate cache to avoid stale cross-isolate reads
+const CACHE_TTL_SEC = 21600; // 6 hours — L2 D1 cache kept fresh incrementally on every /data telemetry POST
 const HISTORY_CACHE_TTL_SEC = 600; // 10 minutes for lazy 48h/7d chart requests
 const STATIONS_CACHE_TTL_SEC = 60; // 1 minute cache for station list
 
@@ -88,20 +89,13 @@ export async function patchOverviewCacheOnTelemetry(
   const now = patch.serverNow;
   const db = new Database(env);
 
-  // 1. Check L1 isolate memory first, then L2 D1 cache (1 row read)
-  let rawJson: string | null = null;
-  const mem = ISOLATE_CACHE.get(stationId);
-  if (mem && (now - mem.cachedAt) < CACHE_TTL_SEC) {
-    rawJson = mem.data;
-  } else {
-    const d1Cached = await db.getOverviewCacheWithMeta(stationId, CACHE_TTL_SEC);
-    if (d1Cached) {
-      rawJson = d1Cached.data;
-    }
-  }
+  // 1. Always read authoritative L2 D1 cache (never L1 isolate RAM) so concurrent isolates cannot clobber newer telemetry
+  const d1Cached = await db.getOverviewCacheWithMeta(stationId, CACHE_TTL_SEC);
+  const rawJson: string | null = d1Cached?.data ?? null;
 
-  // If no active cache exists (station hasn't been viewed recently), do nothing (0 extra reads/writes)
+  // If no active cache exists (station hasn't been viewed recently), clear local isolate cache & return
   if (!rawJson) {
+    ISOLATE_CACHE.delete(stationId);
     return;
   }
 
@@ -526,8 +520,14 @@ export async function patchOverviewCacheOnTelemetry(
     }
 
     const updatedJson = JSON.stringify(overview);
-    ISOLATE_CACHE.set(stationId, { cachedAt: now, data: updatedJson });
-    await db.setOverviewCache(stationId, updatedJson);
+    const swapped = await db.compareAndSwapOverviewCache(stationId, rawJson, updatedJson);
+    if (swapped) {
+      ISOLATE_CACHE.set(stationId, { cachedAt: now, data: updatedJson });
+    } else {
+      // Another isolate updated D1 cache concurrently (e.g. split multi-POST cycle); force clean rebuild on next read
+      ISOLATE_CACHE.delete(stationId);
+      await db.invalidateOverviewCache(stationId);
+    }
   } catch (err) {
     console.error("[Cache] Incremental patch failed, falling back to invalidation:", err);
     ISOLATE_CACHE.delete(stationId);
@@ -570,9 +570,9 @@ export async function handleApiStations(_request: Request, env: Env): Promise<Re
 export async function handleApiStationDetail(stationId: string, _request: Request, env: Env): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
 
-  // 1. Level 1 Cache: In-memory Map in Worker isolate (0 D1 reads, < 1ms)
+  // 1. Level 1 Cache: In-memory Map in Worker isolate (0 D1 reads, max 15s across isolates)
   const memCached = ISOLATE_CACHE.get(stationId);
-  if (memCached && (now - memCached.cachedAt) < CACHE_TTL_SEC) {
+  if (memCached && (now - memCached.cachedAt) < ISOLATE_CACHE_TTL_SEC) {
     return new Response(memCached.data, {
       status: 200,
       headers: {

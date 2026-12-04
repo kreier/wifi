@@ -8247,14 +8247,14 @@
       if (errBox) errBox.style.display = "none";
       const modal = document.getElementById("renameSensorModal");
       if (modal) {
-        modal.classList.add("open");
+        modal.classList.add("active");
         if (inp) setTimeout(function() { inp.focus(); inp.select(); }, 30);
       }
     }
 
     function closeRenameSensorModal() {
       const modal = document.getElementById("renameSensorModal");
-      if (modal) modal.classList.remove("open");
+      if (modal) modal.classList.remove("active");
       pendingRenameSensorMac = "";
     }
 

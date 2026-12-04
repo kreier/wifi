@@ -553,6 +553,19 @@ export class Database {
       .run();
   }
 
+  async compareAndSwapOverviewCache(stationId: string, expectedPrevData: string, newData: string): Promise<boolean> {
+    const now = Math.floor(Date.now() / 1000);
+    const res = await this.db
+      .prepare(`
+        UPDATE station_overview_cache
+        SET cached_at = ?, data = ?
+        WHERE station_id = ? AND data = ?
+      `)
+      .bind(now, newData, stationId, expectedPrevData)
+      .run();
+    return (res.meta?.changes ?? 0) > 0;
+  }
+
   async invalidateOverviewCache(stationId: string): Promise<void> {
     await this.db
       .prepare("DELETE FROM station_overview_cache WHERE station_id = ?")
