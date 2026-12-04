@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.2] - 2026-12-04
+
+### Fixed & Improved (Web UI)
+- **Equidistant Time Axis & Gap Handling on Battery Voltage Graph (`frontend.ts`)**:
+  - Replaced the category X-axis on the **Battery Voltage & Discharge Profile** chart with a linear timestamp axis (`min: cutoffSec`, `max: nowSec`) and aligned local-time ticks so equal horizontal pixel distances represent equal time intervals across 10-minute raw samples and 30-minute summaries.
+  - Disabled `spanGaps` and inserted explicit `null` gap markers whenever consecutive telemetry points are separated by a transmission gap (>40 min in the last 48h, >70 min in older 30-min summaries), leaving unsubmitted intervals blank instead of interpolating across them.
+  - Added **Last Two Weeks (14d)** to the timeframe selector alongside Last Day (24h), Last Week (7d), and Last Month (30d).
+  - Firmware remains on `v1.2.1`.
+
+---
+
 ## [1.2.1] - 2026-12-04
 
 ### Fixed & Improved
