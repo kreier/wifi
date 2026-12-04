@@ -13,12 +13,32 @@ enum class LedMode {
 class LedController {
 public:
     LedController(int8_t pin = 5)
-        : _pin(pin), _mode(LedMode::OFF), _blinkIntervalMs(250), _lastToggle(0), _state(false), _activeLow(false) {}
+        : _pin(pin), _rgbPin(-1), _mode(LedMode::OFF), _blinkIntervalMs(250), _lastToggle(0), _state(false), _activeLow(false),
+          _r(0), _g(24), _b(36) {}
 
     void setActiveLow(bool low) {
         _activeLow = low;
-        if (_pin >= 0) {
+        if (_pin >= 0 || _rgbPin >= 0) {
             setOff();
+        }
+    }
+
+    void setRgbPin(int8_t rgbPin) {
+        if (_rgbPin >= 0 && _rgbPin != rgbPin) {
+            writeRgb(0, 0, 0);
+        }
+        _rgbPin = rgbPin;
+        if (_rgbPin >= 0) {
+            writeRgb(0, 0, 0);
+        }
+    }
+
+    void setColor(uint8_t r, uint8_t g, uint8_t b) {
+        _r = r;
+        _g = g;
+        _b = b;
+        if (_rgbPin >= 0 && _state) {
+            writeRgb(_r, _g, _b);
         }
     }
 
@@ -27,14 +47,16 @@ public:
             setOff();
         }
         _pin = pin;
-        if (_pin >= 0) {
+        if (_pin >= 0 && _rgbPin < 0) {
             pinMode(_pin, OUTPUT);
             setOff();
         }
     }
 
     void begin() {
-        if (_pin >= 0) {
+        if (_rgbPin >= 0) {
+            writeRgb(0, 0, 0);
+        } else if (_pin >= 0) {
             pinMode(_pin, OUTPUT);
             setOff();
         }
@@ -43,9 +65,7 @@ public:
     void setSolid(bool on) {
         _mode = on ? LedMode::SOLID_ON : LedMode::OFF;
         _state = on;
-        if (_pin >= 0) {
-            digitalWrite(_pin, (_state ^ _activeLow) ? HIGH : LOW);
-        }
+        applyOutput();
     }
 
     void setOff() {
@@ -57,9 +77,7 @@ public:
         _blinkIntervalMs = intervalMs;
         _lastToggle = millis();
         _state = true;
-        if (_pin >= 0) {
-            digitalWrite(_pin, (_state ^ _activeLow) ? HIGH : LOW);
-        }
+        applyOutput();
     }
 
     void setBlinkRateHz(float hz) {
@@ -71,19 +89,17 @@ public:
         }
         _lastToggle = millis();
         _state = true;
-        if (_pin >= 0) {
-            digitalWrite(_pin, (_state ^ _activeLow) ? HIGH : LOW);
-        }
+        applyOutput();
     }
 
     void update() {
-        if (_pin < 0) return;
+        if (_pin < 0 && _rgbPin < 0) return;
         if (_mode == LedMode::BLINKING || _mode == LedMode::FAST_BLINK || _mode == LedMode::SLOW_BLINK) {
             uint32_t now = millis();
             if (now - _lastToggle >= _blinkIntervalMs) {
                 _lastToggle = now;
                 _state = !_state;
-                digitalWrite(_pin, (_state ^ _activeLow) ? HIGH : LOW);
+                applyOutput();
             }
         }
     }
@@ -93,10 +109,34 @@ public:
     }
 
 private:
+    void writeRgb(uint8_t r, uint8_t g, uint8_t b) {
+#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(TARGET_ESP32S3)
+        if (_rgbPin >= 0) {
+            rgbLedWrite((uint8_t)_rgbPin, r, g, b);
+        }
+#else
+        (void)r; (void)g; (void)b;
+#endif
+    }
+
+    void applyOutput() {
+        if (_rgbPin >= 0) {
+            if (_state) {
+                writeRgb(_r, _g, _b);
+            } else {
+                writeRgb(0, 0, 0);
+            }
+        } else if (_pin >= 0) {
+            digitalWrite(_pin, (_state ^ _activeLow) ? HIGH : LOW);
+        }
+    }
+
     int8_t _pin;
+    int8_t _rgbPin;
     LedMode _mode;
     uint32_t _blinkIntervalMs;
     uint32_t _lastToggle;
     bool _state;
     bool _activeLow;
+    uint8_t _r, _g, _b;
 };

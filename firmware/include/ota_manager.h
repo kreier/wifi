@@ -62,7 +62,7 @@ public:
             }
 
             // Sync canary track setting from server
-            if (doc.containsKey("is_canary")) {
+            if (doc["is_canary"].is<bool>()) {
                 bool serverCanary = doc["is_canary"].as<bool>();
                 if (pIsCanary && *pIsCanary != serverCanary) {
                     Serial.printf("[OTA] Updating canary track setting from server: %s -> %s\n",

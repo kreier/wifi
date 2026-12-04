@@ -127,6 +127,25 @@ struct BleDeviceTelemetry {
     String category;
     int16_t rssi;
     String fingerprint;
+    String ble_ver;       // "BLE 4.x" or "BLE 5.x"
+    String pdu;           // "Legacy", "Extended", "Periodic"
+    String phy;           // "1M", "1M/2M", "Coded/Coded"
+    uint16_t plen;        // Payload length in bytes
+    int8_t tx_power;      // 127 = N/A
+    String svc_uuid;      // Primary service UUID hex
+    bool has_temp;
+    float temp_c;
+    bool has_hum;
+    float humidity;
+    bool has_batt;
+    int16_t battery;      // -1 = N/A
+    String sensor_text;
+
+    BleDeviceTelemetry() :
+        rssi(-100), plen(0), tx_power(127),
+        has_temp(false), temp_c(0.0f),
+        has_hum(false), humidity(0.0f),
+        has_batt(false), battery(-1) {}
 };
 
 struct ClassicBtDeviceTelemetry {
@@ -139,11 +158,15 @@ struct ClassicBtDeviceTelemetry {
 
 struct BluetoothCycleTelemetry {
     uint32_t scan_duration_ms;
+    String scan_mode;     // "passive" or "active"
     uint32_t ble_total_packets;
     uint16_t ble_total_macs;
     uint16_t ble_unique_devices;
     uint16_t ble_random_macs;
     uint16_t ble_public_macs;
+    uint16_t ble_4_count;
+    uint16_t ble_5_count;
+    uint16_t ble_sensors;
     uint16_t ble_beacons;
     uint16_t ble_smartphones;
     uint16_t ble_wearables;
@@ -154,10 +177,48 @@ struct BluetoothCycleTelemetry {
     std::vector<ClassicBtDeviceTelemetry> classic_devices;
 
     BluetoothCycleTelemetry() :
-        scan_duration_ms(0), ble_total_packets(0), ble_total_macs(0),
+        scan_duration_ms(0), scan_mode("passive"), ble_total_packets(0), ble_total_macs(0),
         ble_unique_devices(0), ble_random_macs(0), ble_public_macs(0),
+        ble_4_count(0), ble_5_count(0), ble_sensors(0),
         ble_beacons(0), ble_smartphones(0), ble_wearables(0),
         ble_audio(0), ble_other(0), classic_total(0) {}
+};
+
+#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)
+struct I154NodeTelemetry {
+    uint8_t ch;
+    int8_t rssi;
+    uint8_t lqi;
+    uint16_t pkts;
+    String proto;       // "Zigbee" or "Thread / Matter"
+    String type_label;
+    String pan;
+    String src;
+    String dst;
+};
+
+struct I154CycleTelemetry {
+    uint32_t scan_duration_ms;
+    uint16_t zigbee_count;
+    uint16_t thread_count;
+    uint32_t total_packets;
+    uint16_t channels_154[16]; // Channels 11..26 packet counts
+    std::vector<I154NodeTelemetry> nodes;
+
+    I154CycleTelemetry() :
+        scan_duration_ms(0), zigbee_count(0), thread_count(0), total_packets(0) {
+        memset(channels_154, 0, sizeof(channels_154));
+    }
+};
+#endif
+
+struct MatterMdnsDevice {
+    String service;      // "_meshcop._udp", "_matter._tcp", "_matterc._udp"
+    String proto;        // "Thread Border Router", "Matter Node", "Matter Commissioning"
+    String name;
+    String host;
+    String network_name; // Thread network name (nn=) from _meshcop._udp TXT if available
+    String vendor;       // Vendor (vn=) from TXT if available
 };
 
 struct CycleTelemetry {
@@ -174,8 +235,18 @@ struct CycleTelemetry {
     std::vector<ChannelUtilizationItem> channel_utilization;
     bool has_bluetooth;
     BluetoothCycleTelemetry bluetooth;
+#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)
+    bool has_ieee802154;
+    I154CycleTelemetry ieee802154;
+#endif
+    std::vector<MatterMdnsDevice> matter_mdns;
 
     CycleTelemetry() :
         timestamp(0), scan_duration_ms(0), battery_mv(0), board_type("T18"),
-        has_diagnostics(false), has_channel_utilization(false), has_bluetooth(false) {}
+        has_diagnostics(false), has_channel_utilization(false),
+        has_bluetooth(false)
+#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)
+        , has_ieee802154(false)
+#endif
+        {}
 };

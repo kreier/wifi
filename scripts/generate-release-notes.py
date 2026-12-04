@@ -71,6 +71,17 @@ def main():
     c5_log = "pio_build_esp32c5.log"
     c5_flash, c5_ram, c5_free_flash, c5_free_pct = parse_utilization(c5_log, c5_fw)
 
+    # ESP32-C6
+    c6_fw = f"release_assets/firmware-esp32c6-{tag}.bin"
+    if not os.path.exists(c6_fw):
+        if os.path.exists("firmware/.pio/build/esp32c6/firmware.bin"):
+            c6_fw = "firmware/.pio/build/esp32c6/firmware.bin"
+        elif os.path.exists("docs/firmware/firmware-c6.bin"):
+            c6_fw = "docs/firmware/firmware-c6.bin"
+
+    c6_log = "pio_build_esp32c6.log"
+    c6_flash, c6_ram, c6_free_flash, c6_free_pct = parse_utilization(c6_log, c6_fw)
+
     changelog_section = ""
     if os.path.exists("CHANGELOG.md"):
         clean_ver = tag.lstrip("v")
@@ -108,6 +119,12 @@ def main():
 | **Flash (App Slot)** | **{c5_flash}** | 1,966,080 bytes (1.9 MB OTA) | {c5_free_flash:,} bytes ({c5_free_pct:.1f}%) |
 | **DRAM (RAM)** | **{c5_ram}** | 327,680 bytes (320 KB) | Dynamic Heap |
 
+#### ESP32-C6 (RISC-V Single-Core, Wi-Fi 6 / BLE 5.x / Zigbee & Thread 802.15.4)
+| Metric | Utilization | Total Allocated | Free Space |
+| :--- | :--- | :--- | :--- |
+| **Flash (App Slot)** | **{c6_flash}** | 1,966,080 bytes (1.9 MB OTA) | {c6_free_flash:,} bytes ({c6_free_pct:.1f}%) |
+| **DRAM (RAM)** | **{c6_ram}** | 524,288 bytes (512 KB) | Dynamic Heap |
+
 ---
 
 ### 📖 Release Documentation & Highlights
@@ -134,11 +151,16 @@ def main():
     ```bash
     esptool.py --chip esp32c5 --baud 921600 write_flash 0x0 firmware-esp32c5-merged-{tag}.bin
     ```
+  - **ESP32-C6**:
+    ```bash
+    esptool.py --chip esp32c6 --baud 921600 write_flash 0x0 firmware-esp32c6-merged-{tag}.bin
+    ```
 - **Firmware Binaries**:
   - Standard ESP32 App (OTA): `firmware-esp32-{tag}.bin` | Merged Image: `firmware-esp32-merged-{tag}.bin`
   - ESP32-C3 App (OTA): `firmware-esp32c3-{tag}.bin` | Merged Image: `firmware-esp32c3-merged-{tag}.bin`
   - ESP32-S3 App (OTA): `firmware-esp32s3-{tag}.bin` | Merged Image: `firmware-esp32s3-merged-{tag}.bin`
   - ESP32-C5 App (OTA): `firmware-esp32c5-{tag}.bin` | Merged Image: `firmware-esp32c5-merged-{tag}.bin`
+  - ESP32-C6 App (OTA): `firmware-esp32c6-{tag}.bin` | Merged Image: `firmware-esp32c6-merged-{tag}.bin`
 """
     with open("release_body.md", "w") as f:
         f.write(body)

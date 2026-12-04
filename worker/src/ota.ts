@@ -77,12 +77,12 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
       targetVersion = env.CANARY_VERSION.trim();
       track = "canary";
     } else {
-      targetVersion = env.STABLE_VERSION || "1.1.13";
+      targetVersion = env.STABLE_VERSION || "1.2.0";
       track = "stable";
     }
   } else {
     // Non-canary station: always follow stable production release
-    targetVersion = env.STABLE_VERSION || "1.1.13";
+    targetVersion = env.STABLE_VERSION || "1.2.0";
     track = "stable";
   }
 
@@ -126,6 +126,7 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
   if (bLow.includes("c3")) archPrefix = "esp32c3";
   else if (bLow.includes("s3")) archPrefix = "esp32s3";
   else if (bLow.includes("c5")) archPrefix = "esp32c5";
+  else if (bLow.includes("c6")) archPrefix = "esp32c6";
   const filename = `firmware-${archPrefix}-v${targetVersion}.bin`;
   let downloadUrl = station?.ota_url?.trim();
 
@@ -158,7 +159,7 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
 
 // Handles binary delivery with Cloudflare R2 as primary and GitHub Releases / Pages as backup
 export async function handleFirmwareDownload(filename: string, request: Request, env: Env): Promise<Response> {
-  const stableTag = `v${env.STABLE_VERSION || "1.1.13"}`;
+  const stableTag = `v${env.STABLE_VERSION || "1.2.0"}`;
   const reqUrl = new URL(request.url);
   const isVersionedUrl = /v\d+\.\d+\.\d+/.test(filename) || reqUrl.searchParams.has("v");
   const primaryCacheControl = isVersionedUrl ? "public, max-age=86400" : "no-cache, must-revalidate";
@@ -200,6 +201,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     releaseFilename = `firmware-esp32s3-${tag}.bin`;
   } else if (filename === "firmware-c5.bin" || filename === "firmware-esp32c5.bin") {
     releaseFilename = `firmware-esp32c5-${tag}.bin`;
+  } else if (filename === "firmware-c6.bin" || filename === "firmware-esp32c6.bin") {
+    releaseFilename = `firmware-esp32c6-${tag}.bin`;
   } else if (filename === "partitions.bin") {
     releaseFilename = `partitions-esp32-${tag}.bin`;
   } else if (filename === "partitions-c3.bin" || filename === "partitions-esp32c3.bin") {
@@ -208,6 +211,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     releaseFilename = `partitions-esp32s3-${tag}.bin`;
   } else if (filename === "partitions-c5.bin" || filename === "partitions-esp32c5.bin") {
     releaseFilename = `partitions-esp32c5-${tag}.bin`;
+  } else if (filename === "partitions-c6.bin" || filename === "partitions-esp32c6.bin") {
+    releaseFilename = `partitions-esp32c6-${tag}.bin`;
   } else if (filename === "bootloader.bin") {
     releaseFilename = `bootloader-esp32-${tag}.bin`;
   } else if (filename === "bootloader-c3.bin" || filename === "bootloader-esp32c3.bin") {
@@ -216,6 +221,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     releaseFilename = `bootloader-esp32s3-${tag}.bin`;
   } else if (filename === "bootloader-c5.bin" || filename === "bootloader-esp32c5.bin") {
     releaseFilename = `bootloader-esp32c5-${tag}.bin`;
+  } else if (filename === "bootloader-c6.bin" || filename === "bootloader-esp32c6.bin") {
+    releaseFilename = `bootloader-esp32c6-${tag}.bin`;
   } else if (filename === "firmware-esp32-merged.bin") {
     releaseFilename = `firmware-esp32-merged-${tag}.bin`;
   } else if (filename === "firmware-esp32c3-merged.bin") {
@@ -224,6 +231,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     releaseFilename = `firmware-esp32s3-merged-${tag}.bin`;
   } else if (filename === "firmware-esp32c5-merged.bin") {
     releaseFilename = `firmware-esp32c5-merged-${tag}.bin`;
+  } else if (filename === "firmware-esp32c6-merged.bin") {
+    releaseFilename = `firmware-esp32c6-merged-${tag}.bin`;
   }
 
   const githubUrl = `https://github.com/kreier/wifi/releases/download/${tag}/${releaseFilename}`;
@@ -265,6 +274,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     pagesFilename = "firmware-s3.bin";
   } else if (/^firmware-esp32c5(-v\d.*)?\.bin$/.test(filename) || /^firmware-c5(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "firmware-c5.bin";
+  } else if (/^firmware-esp32c6(-v\d.*)?\.bin$/.test(filename) || /^firmware-c6(-v\d.*)?\.bin$/.test(filename)) {
+    pagesFilename = "firmware-c6.bin";
   } else if (/^partitions-esp32(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "partitions.bin";
   } else if (/^partitions-esp32c3(-v\d.*)?\.bin$/.test(filename) || /^partitions-c3(-v\d.*)?\.bin$/.test(filename)) {
@@ -273,6 +284,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     pagesFilename = "partitions-s3.bin";
   } else if (/^partitions-esp32c5(-v\d.*)?\.bin$/.test(filename) || /^partitions-c5(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "partitions-c5.bin";
+  } else if (/^partitions-esp32c6(-v\d.*)?\.bin$/.test(filename) || /^partitions-c6(-v\d.*)?\.bin$/.test(filename)) {
+    pagesFilename = "partitions-c6.bin";
   } else if (/^bootloader-esp32(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "bootloader.bin";
   } else if (/^bootloader-esp32c3(-v\d.*)?\.bin$/.test(filename) || /^bootloader-c3(-v\d.*)?\.bin$/.test(filename)) {
@@ -281,6 +294,8 @@ export async function handleFirmwareDownload(filename: string, request: Request,
     pagesFilename = "bootloader-s3.bin";
   } else if (/^bootloader-esp32c5(-v\d.*)?\.bin$/.test(filename) || /^bootloader-c5(-v\d.*)?\.bin$/.test(filename)) {
     pagesFilename = "bootloader-c5.bin";
+  } else if (/^bootloader-esp32c6(-v\d.*)?\.bin$/.test(filename) || /^bootloader-c6(-v\d.*)?\.bin$/.test(filename)) {
+    pagesFilename = "bootloader-c6.bin";
   }
 
   const pagesUrl = `https://kreier.github.io/wifi/firmware/${pagesFilename}`;

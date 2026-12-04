@@ -7,7 +7,12 @@ import {
   BluetoothPayload,
   NetworkDiagnosticsPayload,
   InactiveSurveyRecord,
-  InactiveBluetoothRecord
+  InactiveBluetoothRecord,
+  BleSensorReadingRecord,
+  I154Payload,
+  MatterMdnsPayload,
+  I154LatestRecord,
+  Discovered154NodeRecord
 } from "./types";
 import { Database } from "./db";
 
@@ -48,6 +53,7 @@ export interface TelemetryCachePatch {
   channelRecords: ChannelUtilizationRecord[];
   latestChannelTimestamp: number | null;
   bluetoothUpdates: { timestamp: number; payload: BluetoothPayload }[];
+  z154Updates?: { timestamp: number; z154?: I154Payload; matter_mdns?: MatterMdnsPayload[] }[];
   diagnosticsUpdates: { timestamp: number; payload: NetworkDiagnosticsPayload }[];
   daily30MinUpdates: {
     date: string;
@@ -57,6 +63,7 @@ export interface TelemetryCachePatch {
     ble_max_unique: number;
     classic_max: number;
     battery_mv: number | null;
+    z154_max_pkts?: number;
   }[];
 }
 
@@ -245,6 +252,25 @@ export async function patchOverviewCacheOnTelemetry(
       }
 
       const activeKeys = new Set<string>();
+      const prevLatest = overview.latest_bluetooth as BluetoothRecord | null;
+      const prevNameMap = new Map<string, any>();
+      if (prevLatest?.devices_json) {
+        try {
+          const parsedPrev = JSON.parse(prevLatest.devices_json);
+          for (const pd of (parsedPrev.ble_devices || [])) {
+            const pk = (pd.address || pd.fingerprint || "").trim().toUpperCase();
+            if (pk) prevNameMap.set(pk, pd);
+          }
+        } catch {}
+      }
+
+      const latestSensMap = new Map<string, BleSensorReadingRecord>();
+      for (const s of (overview.latest_ble_sensors || []) as BleSensorReadingRecord[]) {
+        if (s.mac) latestSensMap.set(s.mac.toUpperCase(), s);
+      }
+      const sensHistList: BleSensorReadingRecord[] = ((overview.ble_sensor_history || []) as BleSensorReadingRecord[])
+        .filter(s => s.timestamp >= cutoff26h);
+
       for (const upd of patch.bluetoothUpdates) {
         const bt = upd.payload;
         const bleUnique = bt.ble_unique_devices ?? 0;
@@ -252,19 +278,36 @@ export async function patchOverviewCacheOnTelemetry(
         const bleRand = (bt.ble_random_macs !== undefined && bt.ble_random_macs > 0)
           ? bt.ble_random_macs
           : (bleUnique > blePub ? (bleUnique - blePub) : 0);
+
+        const enrichedBle = (bt.ble_devices ?? []).map(d => {
+          const dk = (d.address || d.fingerprint || "").trim().toUpperCase();
+          const prev = dk ? prevNameMap.get(dk) : null;
+          const copy = { ...d };
+          if (prev) {
+            if (!copy.name && prev.name) copy.name = prev.name;
+            if (copy.tx_power === undefined && prev.tx_power !== undefined) copy.tx_power = prev.tx_power;
+            if (!copy.svc && prev.svc) copy.svc = prev.svc;
+          }
+          return copy;
+        });
+
         const devicesJson = JSON.stringify({
-          ble_devices: bt.ble_devices ?? [],
+          ble_devices: enrichedBle,
           classic_devices: bt.classic_devices ?? []
         });
 
         const summaryRow: BluetoothRecord = {
           station_id: stationId,
           timestamp: upd.timestamp,
+          scan_mode: bt.scan_mode === "active" ? "active" : "passive",
           ble_total_packets: bt.ble_total_packets ?? 0,
           ble_total_macs: bt.ble_total_macs ?? 0,
           ble_unique_devices: bleUnique,
           ble_random_macs: bleRand,
           ble_public_macs: blePub,
+          ble_4_count: bt.ble_4_count ?? 0,
+          ble_5_count: bt.ble_5_count ?? 0,
+          ble_sensors: bt.ble_sensors ?? 0,
           ble_beacons: bt.ble_categories?.beacons ?? 0,
           ble_smartphones: bt.ble_categories?.smartphones ?? 0,
           ble_wearables: bt.ble_categories?.wearables ?? 0,
@@ -278,17 +321,35 @@ export async function patchOverviewCacheOnTelemetry(
           btHistMap.set(upd.timestamp, summaryRow);
         }
 
-        const prevLatest = overview.latest_bluetooth as BluetoothRecord | null;
-        if (!prevLatest || upd.timestamp >= prevLatest.timestamp) {
+        const curLatestBt = overview.latest_bluetooth as BluetoothRecord | null;
+        if (!curLatestBt || upd.timestamp >= curLatestBt.timestamp) {
           overview.latest_bluetooth = {
             ...summaryRow,
             devices_json: devicesJson !== '{"ble_devices":[],"classic_devices":[]}'
               ? devicesJson
-              : (prevLatest?.devices_json ?? devicesJson)
+              : (curLatestBt?.devices_json ?? devicesJson)
           };
         }
 
-        for (const d of (bt.ble_devices || [])) {
+        for (const d of enrichedBle) {
+          const macUp = (d.address || "").trim().toUpperCase();
+          if (macUp && (typeof d.temp_c === "number" || typeof d.humidity === "number" || typeof d.battery === "number")) {
+            const prevS = latestSensMap.get(macUp);
+            const rec: BleSensorReadingRecord = {
+              station_id: stationId,
+              timestamp: upd.timestamp,
+              mac: macUp,
+              name: (d.name && d.name.trim()) ? d.name.trim() : (prevS?.name ?? null),
+              vendor: d.vendor ?? prevS?.vendor ?? "Xiaomi/Qingping",
+              ble_ver: d.ble_ver ?? prevS?.ble_ver ?? "BLE 4.x",
+              temp_c: typeof d.temp_c === "number" ? d.temp_c : (prevS?.temp_c ?? null),
+              humidity: typeof d.humidity === "number" ? d.humidity : (prevS?.humidity ?? null),
+              battery: typeof d.battery === "number" ? Math.round(d.battery) : (prevS?.battery ?? null),
+              rssi: typeof d.rssi === "number" ? d.rssi : (prevS?.rssi ?? null)
+            };
+            latestSensMap.set(macUp, rec);
+            if (upd.timestamp >= cutoff26h) sensHistList.push(rec);
+          }
           const k = (d.address || d.fingerprint || "").trim().toUpperCase();
           if (!k) continue;
           activeKeys.add(k);
@@ -338,6 +399,64 @@ export async function patchOverviewCacheOnTelemetry(
       const recentBtList = Array.from(devMap.values()).sort((a, b) => b.last_seen - a.last_seen);
       overview.recent_bluetooth_devices = recentBtList;
       overview.inactive_bluetooth = recentBtList;
+      overview.latest_ble_sensors = Array.from(latestSensMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+      overview.ble_sensor_history = sensHistList.sort((a, b) => a.timestamp - b.timestamp);
+    }
+
+    // 7b. Patch IEEE 802.15.4 & Wi-Fi Matter/Thread discovery
+    if (patch.z154Updates && patch.z154Updates.length > 0) {
+      const hist154: I154LatestRecord[] = ((overview.z154_history || []) as I154LatestRecord[])
+        .filter(r => r.timestamp >= cutoff26h);
+      const disc154Map = new Map<string, Discovered154NodeRecord>();
+      for (const n of ((overview.discovered_154_nodes || []) as Discovered154NodeRecord[])) {
+        if (n.node_key) disc154Map.set(n.node_key, n);
+      }
+      for (const upd of patch.z154Updates) {
+        const prev154 = overview.latest_802154 as I154LatestRecord | null;
+        if (upd.z154) {
+          const rec: I154LatestRecord = {
+            station_id: stationId,
+            timestamp: upd.timestamp,
+            scan_duration_ms: upd.z154.scan_duration_ms ?? null,
+            zigbee_count: upd.z154.zigbee_count ?? 0,
+            thread_count: upd.z154.thread_count ?? 0,
+            total_packets: upd.z154.total_packets ?? 0,
+            channels_json: JSON.stringify(upd.z154.channels ?? []),
+            nodes_json: JSON.stringify(upd.z154.nodes ?? []),
+            matter_mdns_json: (upd.matter_mdns && upd.matter_mdns.length > 0)
+              ? JSON.stringify(upd.matter_mdns)
+              : (prev154?.matter_mdns_json ?? null)
+          };
+          overview.latest_802154 = rec;
+          if (upd.timestamp >= cutoff26h) hist154.push(rec);
+          for (const nd of (upd.z154.nodes || [])) {
+            const nk = `${nd.proto}|${nd.ch}|${nd.pan}|${nd.src}`.toUpperCase();
+            const prevN = disc154Map.get(nk);
+            disc154Map.set(nk, {
+              station_id: stationId,
+              node_key: nk,
+              proto: nd.proto,
+              channel: nd.ch,
+              pan_id: nd.pan,
+              src: nd.src,
+              dst: nd.dst,
+              frame_type: nd.type,
+              rssi: prevN?.rssi != null ? Math.max(prevN.rssi, nd.rssi) : nd.rssi,
+              lqi: nd.lqi,
+              total_packets: (prevN?.total_packets ?? 0) + (nd.pkts || 1),
+              last_seen: upd.timestamp
+            });
+          }
+        }
+        if (upd.matter_mdns && upd.matter_mdns.length > 0) {
+          overview.matter_mdns = upd.matter_mdns;
+          if (!upd.z154 && overview.latest_802154) {
+            overview.latest_802154.matter_mdns_json = JSON.stringify(upd.matter_mdns);
+          }
+        }
+      }
+      overview.z154_history = hist154.sort((a, b) => a.timestamp - b.timestamp);
+      overview.discovered_154_nodes = Array.from(disc154Map.values()).sort((a, b) => b.last_seen - a.last_seen);
     }
 
     // 8. Patch daily_30min_summaries
@@ -514,7 +633,12 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     channelUtilization,
     rawBattery48h,
     latestBluetooth,
-    daily30MinSummaries
+    daily30MinSummaries,
+    latestBleSensors,
+    bleSensorHistory,
+    latest802154,
+    z154History,
+    discovered154Nodes
   ] = await Promise.all([
     db.getLatestMeasurements(stationId),
     db.getLatestSurveyWithTimestamp(stationId),
@@ -525,7 +649,12 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     db.getRecentChannelUtilization(stationId, 24),
     db.getBatteryHistory(stationId, since48h),
     db.getLatestBluetooth(stationId),
-    db.getDaily30MinSummaries(stationId, 28)
+    db.getDaily30MinSummaries(stationId, 28),
+    db.getLatestBleSensors(stationId),
+    db.getBleSensorHistory(stationId, 24),
+    db.getLatest802154(stationId),
+    db.getRecent802154Scans(stationId, 24),
+    db.getDiscovered154Nodes(stationId)
   ]);
 
   // Derive inactive surveys in memory from allDiscoveredAps + latestSurvey (0 extra D1 reads!)
@@ -559,6 +688,14 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
   // Single 24h Bluetooth query yields both 24h trend history AND 24h device catalog
   const btBundle = await db.getRecentBluetoothBundle(stationId, 24, latestBluetooth);
 
+  let matterMdnsParsed: MatterMdnsPayload[] = [];
+  if (latest802154?.matter_mdns_json) {
+    try {
+      const parsed = JSON.parse(latest802154.matter_mdns_json);
+      if (Array.isArray(parsed)) matterMdnsParsed = parsed;
+    } catch {}
+  }
+
   const overviewPayload = JSON.stringify({
     rebuilt_at: now,
     history_window_hours: 24,
@@ -578,7 +715,13 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     latest_bluetooth: latestBluetooth,
     bluetooth_history: btBundle.history,
     inactive_bluetooth: btBundle.recentDevices,
-    recent_bluetooth_devices: btBundle.recentDevices
+    recent_bluetooth_devices: btBundle.recentDevices,
+    latest_ble_sensors: latestBleSensors,
+    ble_sensor_history: bleSensorHistory,
+    latest_802154: latest802154,
+    z154_history: z154History,
+    discovered_154_nodes: discovered154Nodes,
+    matter_mdns: matterMdnsParsed
   });
 
   // Store in Level 1 & Level 2 cache
@@ -606,8 +749,8 @@ export async function handleApiStationHistory(stationId: string, request: Reques
   const rawHours = parseInt(url.searchParams.get("hours") || "168", 10);
   const hours = Math.min(168, Math.max(24, isNaN(rawHours) ? 168 : rawHours));
 
-  if (!["latency", "channel", "bluetooth"].includes(type)) {
-    return new Response(JSON.stringify({ error: "Invalid type parameter (expected latency, channel, or bluetooth)" }), {
+  if (!["latency", "channel", "bluetooth", "sensors", "802154"].includes(type)) {
+    return new Response(JSON.stringify({ error: "Invalid type parameter (expected latency, channel, bluetooth, sensors, or 802154)" }), {
       status: 400,
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
     });
@@ -641,6 +784,12 @@ export async function handleApiStationHistory(stationId: string, request: Reques
   } else if (type === "bluetooth") {
     const rows = await db.getRecentBluetooth(stationId, hours);
     payloadObj.bluetooth_history = rows;
+  } else if (type === "sensors") {
+    const rows = await db.getBleSensorHistory(stationId, hours);
+    payloadObj.ble_sensor_history = rows;
+  } else if (type === "802154") {
+    const rows = await db.getRecent802154Scans(stationId, hours);
+    payloadObj.z154_history = rows;
   }
 
   const payload = JSON.stringify(payloadObj);

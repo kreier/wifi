@@ -151,6 +151,10 @@ private:
             ".pwd-wrap input{padding-right:3rem}"
             ".toggle-btn{position:absolute;right:0.5rem;top:50%;transform:translateY(-50%);background:none;"
             "border:none;color:var(--muted);cursor:pointer;font-size:0.75rem;padding:0.25rem}"
+            ".chk-row{display:flex;align-items:flex-start;gap:0.75rem;margin-top:0.5rem}"
+            ".chk{width:1.25rem;min-width:1.25rem;height:1.25rem;accent-color:var(--primary);cursor:pointer;margin-top:0.2rem}"
+            ".chk-lbl{cursor:pointer;margin-bottom:0.1rem;font-weight:600}"
+            ".chk-hint{color:var(--muted);font-size:0.75rem;display:block}"
             "button[type='submit']{width:100%;background:var(--primary);color:#0f172a;font-weight:600;padding:0.75rem;"
             "border:none;border-radius:0.5rem;cursor:pointer;font-size:1rem;margin-top:1.5rem;transition:background 0.2s}"
             "button[type='submit']:hover{background:var(--primary-hover)}"
@@ -181,6 +185,7 @@ private:
         html += "<option value='4'" + String(config.hw.board_type == BOARD_C3_SUPERMINI ? " selected" : "") + ">ESP32-C3 Super Mini (LED: GPIO 8, No Battery)</option>";
         html += "<option value='5'" + String(config.hw.board_type == BOARD_ESP32S3 ? " selected" : "") + ">ESP32-S3 DevKit (LED: GPIO 2, No Battery)</option>";
         html += "<option value='6'" + String(config.hw.board_type == BOARD_ESP32C5 ? " selected" : "") + ">ESP32-C5 Dual-Band (Wi-Fi 6 / 2.4 &amp; 5 GHz, LED: GPIO 8)</option>";
+        html += "<option value='7'" + String(config.hw.board_type == BOARD_ESP32C6 ? " selected" : "") + ">ESP32-C6 Multi-Radio (Wi-Fi 6 / BLE 5 / Zigbee &amp; Thread, RGB: GPIO 8)</option>";
         html += "<option value='3'" + String(config.hw.board_type == BOARD_CUSTOM ? " selected" : "") + ">Custom Board (Manual Configuration)</option>";
         html += F("</select></div>");
 
@@ -206,16 +211,14 @@ private:
 
         // Power Management / Power Bank Keep-Alive
         html += F("<div class='section-title'>Power Management</div>");
-        html += F("<div class='field' style='display:flex;align-items:flex-start;gap:0.75rem;margin-top:0.5rem;'>"
-                  "<input type='checkbox' id='pb_alive' name='pb_alive' value='1'");
+        html += F("<div class='field chk-row'>"
+                  "<input type='checkbox' class='chk' id='pb_alive' name='pb_alive' value='1'");
         if (config.powerbank_keepalive) {
             html += F(" checked");
         }
-        html += F(" style='width:1.25rem;min-width:1.25rem;height:1.25rem;accent-color:var(--primary);cursor:pointer;margin-top:0.2rem;'>"
-                  "<div><label for='pb_alive' style='cursor:pointer;margin-bottom:0.15rem;font-weight:600;'>Power Bank Keep-Alive Workaround</label>"
-                  "<span style='color:var(--muted);font-size:0.75rem;line-height:1.3;display:block;'>"
-                  "Wake up from light sleep every 20s with a high-current Wi-Fi &amp; CPU burst (120 ms, ~150 mA) to prevent external USB power banks from auto-shutting off. Automatically switches node to energy-preserving mode (10m interval, 30m surveys, 800ms dwell)."
-                  "</span></div></div>");
+        html += F("><div><label for='pb_alive' class='chk-lbl'>Power Bank Keep-Alive</label>"
+                  "<span class='chk-hint'>"
+                  "Wake every 20s (120ms burst) to prevent USB power bank shutoff; uses 10m cycle / 30m scan.</span></div></div>");
 
         // Monitored Networks
         html += F("<div class='section-title'>Monitored Wi-Fi Networks</div>");
@@ -232,16 +235,14 @@ private:
 
         // Backup Internet Connection
         html += F("<div class='section-title'>Backup Internet Connection</div>");
-        html += F("<div class='field' style='display:flex;align-items:flex-start;gap:0.75rem;margin-top:0.5rem;'>"
-                  "<input type='checkbox' id='bkp_en' name='bkp_en' value='1'");
+        html += F("<div class='field chk-row'>"
+                  "<input type='checkbox' class='chk' id='bkp_en' name='bkp_en' value='1'");
         if (config.backup_enabled) {
             html += F(" checked");
         }
-        html += F(" style='width:1.25rem;min-width:1.25rem;height:1.25rem;accent-color:var(--primary);cursor:pointer;margin-top:0.2rem;'>"
-                  "<div><label for='bkp_en' style='cursor:pointer;margin-bottom:0.15rem;font-weight:600;'>Enable Backup Internet Failover</label>"
-                  "<span style='color:var(--muted);font-size:0.75rem;line-height:1.3;display:block;'>"
-                  "Connect to backup hotspot (e.g. S24) if monitored networks have no internet connection to ensure telemetry upload."
-                  "</span></div></div>");
+        html += F("><div><label for='bkp_en' class='chk-lbl'>Enable Backup Failover</label>"
+                  "<span class='chk-hint'>"
+                  "Use backup hotspot when monitored SSIDs lack internet.</span></div></div>");
 
         html += F("<div class='row'>"
                   "<div class='field'><label for='bkp_ssid'>Backup Hotspot SSID</label>"
@@ -269,16 +270,14 @@ private:
 
         // Release Channel / Canary
         html += F("<div class='section-title'>Firmware Release Channel</div>");
-        html += F("<div class='field' style='display:flex;align-items:flex-start;gap:0.75rem;margin-top:0.5rem;'>"
-                  "<input type='checkbox' id='is_canary' name='is_canary' value='1'");
+        html += F("<div class='field chk-row'>"
+                  "<input type='checkbox' class='chk' id='is_canary' name='is_canary' value='1'");
         if (config.is_canary) {
             html += F(" checked");
         }
-        html += F(" style='width:1.25rem;min-width:1.25rem;height:1.25rem;accent-color:var(--primary);cursor:pointer;margin-top:0.2rem;'>"
-                  "<div><label for='is_canary' style='cursor:pointer;margin-bottom:0.15rem;font-weight:600;'>Canary / Beta Release Channel</label>"
-                  "<span style='color:var(--muted);font-size:0.75rem;line-height:1.3;display:block;'>"
-                  "Enroll this device to receive experimental and pre-release canary firmware builds when available."
-                  "</span></div></div>");
+        html += F("><div><label for='is_canary' class='chk-lbl'>Canary / Beta Channel</label>"
+                  "<span class='chk-hint'>"
+                  "Receive pre-release canary firmware OTA updates.</span></div></div>");
 
         // Submit Button & JavaScript
         html += F("<button type='submit'>Save and Start Monitoring</button></form></div>"
@@ -301,6 +300,7 @@ private:
                   "  else if(t===4){led.value=8;bat.value=-1;div.value='0.50';lbl.value='C3SuperMini';}"
                   "  else if(t===5){led.value=2;bat.value=-1;div.value='0.50';lbl.value='ESP32S3';}"
                   "  else if(t===6){led.value=8;bat.value=-1;div.value='0.33';lbl.value='ESP32C5';}"
+                  "  else if(t===7){led.value=8;bat.value=-1;div.value='0.50';lbl.value='ESP32C6';}"
                   "  else if(t===3){lbl.value='Custom';}"
                   "}"
                   "</script></body></html>");
@@ -336,19 +336,24 @@ private:
 
         // Hardware Profile
         uint8_t hwType = (uint8_t)_server.arg("hw_type").toInt();
-        config.hw.board_type = hwType;
+        config.hw.setPreset((BoardType)hwType);
         String hwName = _server.arg("hw_name");
         hwName.trim();
         if (hwName.length() > 0) {
             strlcpy(config.hw.board_name, hwName.c_str(), sizeof(config.hw.board_name));
         }
         config.hw.status_led_pin = (int8_t)_server.arg("led_pin").toInt();
+        if (hwType == BOARD_ESP32C6) {
+            config.hw.rgb_led_pin = config.hw.status_led_pin;
+        }
         config.hw.battery_pin = (int8_t)_server.arg("bat_pin").toInt();
         config.hw.battery_divider = _server.arg("bat_div").toFloat();
         if (config.hw.battery_divider <= 0.01f) config.hw.battery_divider = 0.5f;
 
         // Apply new LED pin immediately
+        _led.setRgbPin(config.hw.rgb_led_pin);
         _led.setPin(config.hw.status_led_pin);
+        _led.setActiveLow(config.hw.led_active_low);
 
         // Power Management
         config.powerbank_keepalive = _server.hasArg("pb_alive");

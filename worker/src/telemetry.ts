@@ -5,7 +5,9 @@ import {
   ScanSurveyRecord,
   ChannelUtilizationRecord,
   BluetoothPayload,
-  NetworkDiagnosticsPayload
+  NetworkDiagnosticsPayload,
+  I154Payload,
+  MatterMdnsPayload
 } from "./types";
 import { Database } from "./db";
 import { invalidateMemoryCache, patchOverviewCacheOnTelemetry } from "./api";
@@ -79,6 +81,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
   const batteryRecordsToInsert: { station_id: string; timestamp: number; battery_mv: number }[] = [];
   const channelRecordsForCache: ChannelUtilizationRecord[] = [];
   const bluetoothUpdatesForCache: { timestamp: number; payload: BluetoothPayload }[] = [];
+  const z154UpdatesForCache: { timestamp: number; z154?: I154Payload; matter_mdns?: MatterMdnsPayload[] }[] = [];
   const diagnosticsUpdatesForCache: { timestamp: number; payload: NetworkDiagnosticsPayload }[] = [];
   const daily30MinUpdatesForCache: {
     date: string;
@@ -88,6 +91,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
     ble_max_unique: number;
     classic_max: number;
     battery_mv: number | null;
+    z154_max_pkts?: number;
   }[] = [];
 
   const serverNow = Math.floor(Date.now() / 1000);
@@ -196,8 +200,18 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       bluetoothUpdatesForCache.push({ timestamp: cycleTime, payload: cycle.bluetooth });
     }
 
+    // Process IEEE 802.15.4 (Zigbee / Thread / Matter) and Wi-Fi mDNS Thread/Matter discovery
+    if (cycle.ieee802154 || (Array.isArray(cycle.matter_mdns) && cycle.matter_mdns.length > 0)) {
+      await db.save802154Telemetry(station.station_id, cycleTime, cycle.ieee802154, cycle.matter_mdns);
+      z154UpdatesForCache.push({
+        timestamp: cycleTime,
+        z154: cycle.ieee802154,
+        matter_mdns: cycle.matter_mdns
+      });
+    }
+
     // Real-time indexing into daily_30min_summaries for instantaneous 7-day and 24h heatmap rendering
-    if ((Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) || cycle.bluetooth) {
+    if ((Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) || cycle.bluetooth || cycle.ieee802154) {
       let chanAirtimeArr: number[] | null = null;
       if (Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) {
         chanAirtimeArr = Array(13).fill(0);
@@ -209,6 +223,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       }
       const bleMax = cycle.bluetooth?.ble_unique_devices ?? 0;
       const classicMax = cycle.bluetooth?.classic_total ?? 0;
+      const z154Pkts = cycle.ieee802154?.total_packets ?? 0;
       const chanJson = chanAirtimeArr ? JSON.stringify(chanAirtimeArr) : null;
       await db.upsertDaily30MinSummary(
         station.station_id,
@@ -216,7 +231,8 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
         chanJson,
         bleMax,
         classicMax,
-        batMv
+        batMv,
+        z154Pkts
       );
 
       const d = new Date(cycleTime * 1000);
@@ -231,7 +247,8 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
         channel_max_airtime: chanJson,
         ble_max_unique: bleMax,
         classic_max: classicMax,
-        battery_mv: batMv
+        battery_mv: batMv,
+        z154_max_pkts: z154Pkts
       });
     }
 
@@ -299,6 +316,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
       channelRecords: channelRecordsForCache,
       latestChannelTimestamp,
       bluetoothUpdates: bluetoothUpdatesForCache,
+      z154Updates: z154UpdatesForCache,
       diagnosticsUpdates: diagnosticsUpdatesForCache,
       daily30MinUpdates: daily30MinUpdatesForCache
     });

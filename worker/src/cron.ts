@@ -209,6 +209,14 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
       totalPurgedBat += results[1]?.meta?.changes ?? 0;
       totalPurgedBt += results[2]?.meta?.changes ?? 0;
       totalPurgedCh += results[3]?.meta?.changes ?? 0;
+
+      try {
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
+          env.DB.prepare("DELETE FROM station_802154_scans WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
+          env.DB.prepare("DELETE FROM station_discovered_154_nodes WHERE station_id = ? AND last_seen < ?").bind(sid, retentionCutoff)
+        ]);
+      } catch {}
     }
 
     console.log(

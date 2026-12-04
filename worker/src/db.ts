@@ -1,4 +1,4 @@
-import { Env, StationRecord, MeasurementRecord, ScanSurveyRecord, InactiveSurveyRecord, NetworkDiagnosticsPayload, NetworkDiagnosticsRecord, ChannelUtilizationPayload, ChannelUtilizationRecord, BluetoothPayload, BluetoothRecord, InactiveBluetoothRecord, OutlierRecord } from "./types";
+import { Env, StationRecord, MeasurementRecord, ScanSurveyRecord, InactiveSurveyRecord, NetworkDiagnosticsPayload, NetworkDiagnosticsRecord, ChannelUtilizationPayload, ChannelUtilizationRecord, BluetoothPayload, BluetoothRecord, InactiveBluetoothRecord, OutlierRecord, BleSensorReadingRecord, I154Payload, MatterMdnsPayload, I154LatestRecord, Discovered154NodeRecord } from "./types";
 
 export class Database {
   private db: D1Database;
@@ -31,6 +31,50 @@ export class Database {
       if (!msg.toLowerCase().includes("duplicate column")) {
         throw e;
       }
+    }
+  }
+
+  private async ensureC6Schema(): Promise<void> {
+    const stmts = [
+      "ALTER TABLE station_bluetooth_summary ADD COLUMN scan_mode TEXT DEFAULT 'passive'",
+      "ALTER TABLE station_bluetooth_summary ADD COLUMN ble_4_count INTEGER DEFAULT 0",
+      "ALTER TABLE station_bluetooth_summary ADD COLUMN ble_5_count INTEGER DEFAULT 0",
+      "ALTER TABLE station_bluetooth_summary ADD COLUMN ble_sensors INTEGER DEFAULT 0",
+      "ALTER TABLE station_latest_bluetooth ADD COLUMN scan_mode TEXT DEFAULT 'passive'",
+      "ALTER TABLE station_latest_bluetooth ADD COLUMN ble_4_count INTEGER DEFAULT 0",
+      "ALTER TABLE station_latest_bluetooth ADD COLUMN ble_5_count INTEGER DEFAULT 0",
+      "ALTER TABLE station_latest_bluetooth ADD COLUMN ble_sensors INTEGER DEFAULT 0",
+      "ALTER TABLE daily_30min_summaries ADD COLUMN z154_max_pkts INTEGER DEFAULT 0",
+      `CREATE TABLE IF NOT EXISTS station_ble_sensor_readings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, station_id TEXT NOT NULL, timestamp INTEGER NOT NULL,
+        mac TEXT NOT NULL, name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
+        battery INTEGER, rssi INTEGER, UNIQUE(station_id, mac, timestamp)
+      )`,
+      `CREATE TABLE IF NOT EXISTS station_latest_ble_sensors (
+        station_id TEXT NOT NULL, mac TEXT NOT NULL, timestamp INTEGER NOT NULL,
+        name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
+        battery INTEGER, rssi INTEGER, PRIMARY KEY (station_id, mac)
+      )`,
+      `CREATE TABLE IF NOT EXISTS station_802154_scans (
+        station_id TEXT NOT NULL, timestamp INTEGER NOT NULL, scan_duration_ms INTEGER,
+        zigbee_count INTEGER NOT NULL DEFAULT 0, thread_count INTEGER NOT NULL DEFAULT 0,
+        total_packets INTEGER NOT NULL DEFAULT 0, channels_json TEXT NOT NULL, nodes_json TEXT,
+        PRIMARY KEY (station_id, timestamp)
+      )`,
+      `CREATE TABLE IF NOT EXISTS station_latest_802154 (
+        station_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, scan_duration_ms INTEGER,
+        zigbee_count INTEGER NOT NULL DEFAULT 0, thread_count INTEGER NOT NULL DEFAULT 0,
+        total_packets INTEGER NOT NULL DEFAULT 0, channels_json TEXT NOT NULL, nodes_json TEXT, matter_mdns_json TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS station_discovered_154_nodes (
+        station_id TEXT NOT NULL, node_key TEXT NOT NULL, proto TEXT NOT NULL,
+        channel INTEGER NOT NULL, pan_id TEXT, src TEXT, dst TEXT, frame_type TEXT,
+        rssi INTEGER, lqi INTEGER, total_packets INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL,
+        PRIMARY KEY (station_id, node_key)
+      )`
+    ];
+    for (const sql of stmts) {
+      try { await this.db.prepare(sql).run(); } catch {}
     }
   }
 
@@ -81,9 +125,19 @@ export class Database {
       this.db.prepare("UPDATE station_latest_bluetooth SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_battery_history SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_network_diagnostics_history SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE daily_30min_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
+      this.db.prepare("UPDATE daily_30min_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_ble_sensor_readings SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_latest_ble_sensors SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_802154_scans SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_latest_802154 SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_discovered_154_nodes SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
     ];
-    await this.db.batch(statements);
+    try {
+      await this.db.batch(statements);
+    } catch {
+      await this.ensureC6Schema();
+      await this.db.batch(statements);
+    }
   }
 
   async updateStationDescription(stationId: string, description: string): Promise<void> {
@@ -805,6 +859,7 @@ export class Database {
     timestamp: number,
     bt: BluetoothPayload
   ): Promise<void> {
+    const scanMode = bt.scan_mode === "active" ? "active" : "passive";
     const bleTotalPackets = bt.ble_total_packets ?? 0;
     const bleTotalMacs = bt.ble_total_macs ?? 0;
     const bleUniqueDevices = bt.ble_unique_devices ?? 0;
@@ -812,6 +867,9 @@ export class Database {
     const bleRandomMacs = (bt.ble_random_macs !== undefined && bt.ble_random_macs > 0)
       ? bt.ble_random_macs
       : (bleUniqueDevices > blePublicMacs ? (bleUniqueDevices - blePublicMacs) : 0);
+    const ble4Count = bt.ble_4_count ?? 0;
+    const ble5Count = bt.ble_5_count ?? 0;
+    const bleSensors = bt.ble_sensors ?? 0;
     const bleBeacons = bt.ble_categories?.beacons ?? 0;
     const bleSmartphones = bt.ble_categories?.smartphones ?? 0;
     const bleWearables = bt.ble_categories?.wearables ?? 0;
@@ -819,20 +877,45 @@ export class Database {
     const bleOther = bt.ble_categories?.other ?? 0;
     const classicTotal = bt.classic_total ?? 0;
     const scanDurationMs = bt.scan_duration_ms ?? null;
+
+    // Preserve device names / TX power / service UUID learned during hourly active BLE scans
+    const incomingBle = (bt.ble_devices ?? []).map(d => ({ ...d }));
+    try {
+      const prevLatest = await this.getLatestBluetooth(stationId);
+      if (prevLatest && prevLatest.devices_json) {
+        const parsedPrev = JSON.parse(prevLatest.devices_json);
+        const prevMap = new Map<string, any>();
+        for (const pd of (parsedPrev.ble_devices || [])) {
+          const pk = (pd.address || pd.fingerprint || "").trim().toUpperCase();
+          if (pk) prevMap.set(pk, pd);
+        }
+        for (const d of incomingBle) {
+          const dk = (d.address || d.fingerprint || "").trim().toUpperCase();
+          const prev = dk ? prevMap.get(dk) : null;
+          if (prev) {
+            if (!d.name && prev.name) d.name = prev.name;
+            if (d.tx_power === undefined && prev.tx_power !== undefined) d.tx_power = prev.tx_power;
+            if (!d.svc && prev.svc) d.svc = prev.svc;
+          }
+        }
+      }
+    } catch {}
+
     const devicesJson = JSON.stringify({
-      ble_devices: bt.ble_devices ?? [],
+      ble_devices: incomingBle,
       classic_devices: bt.classic_devices ?? []
     });
 
-    try {
+    const execBatch = async () => {
       await this.db.batch([
         this.db.prepare(`
           INSERT INTO station_bluetooth_summary (
             station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
             ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
-            ble_audio, ble_other, classic_total, scan_duration_ms, devices_json
+            ble_audio, ble_other, classic_total, scan_duration_ms, devices_json,
+            scan_mode, ble_4_count, ble_5_count, ble_sensors
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(station_id, timestamp) DO UPDATE SET
             ble_total_packets = excluded.ble_total_packets,
             ble_total_macs = excluded.ble_total_macs,
@@ -846,6 +929,10 @@ export class Database {
             ble_other = excluded.ble_other,
             classic_total = excluded.classic_total,
             scan_duration_ms = excluded.scan_duration_ms,
+            scan_mode = excluded.scan_mode,
+            ble_4_count = excluded.ble_4_count,
+            ble_5_count = excluded.ble_5_count,
+            ble_sensors = excluded.ble_sensors,
             devices_json = CASE
               WHEN excluded.devices_json != '{"ble_devices":[],"classic_devices":[]}' THEN excluded.devices_json
               ELSE COALESCE(station_bluetooth_summary.devices_json, excluded.devices_json)
@@ -853,15 +940,17 @@ export class Database {
         `).bind(
           stationId, timestamp, bleTotalPackets, bleTotalMacs, bleUniqueDevices,
           bleRandomMacs, blePublicMacs, bleBeacons, bleSmartphones, bleWearables,
-          bleAudio, bleOther, classicTotal, scanDurationMs, devicesJson
+          bleAudio, bleOther, classicTotal, scanDurationMs, devicesJson,
+          scanMode, ble4Count, ble5Count, bleSensors
         ),
         this.db.prepare(`
           INSERT INTO station_latest_bluetooth (
             station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
             ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
-            ble_audio, ble_other, classic_total, scan_duration_ms, devices_json
+            ble_audio, ble_other, classic_total, scan_duration_ms, devices_json,
+            scan_mode, ble_4_count, ble_5_count, ble_sensors
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(station_id) DO UPDATE SET
             timestamp = CASE
               WHEN excluded.timestamp >= station_latest_bluetooth.timestamp THEN excluded.timestamp
@@ -879,6 +968,10 @@ export class Database {
             ble_other = CASE WHEN excluded.ble_other > 0 THEN excluded.ble_other ELSE station_latest_bluetooth.ble_other END,
             classic_total = CASE WHEN excluded.classic_total > 0 THEN excluded.classic_total ELSE station_latest_bluetooth.classic_total END,
             scan_duration_ms = CASE WHEN excluded.scan_duration_ms IS NOT NULL THEN excluded.scan_duration_ms ELSE station_latest_bluetooth.scan_duration_ms END,
+            scan_mode = excluded.scan_mode,
+            ble_4_count = excluded.ble_4_count,
+            ble_5_count = excluded.ble_5_count,
+            ble_sensors = excluded.ble_sensors,
             devices_json = CASE
               WHEN excluded.devices_json != '{"ble_devices":[],"classic_devices":[]}' THEN excluded.devices_json
               ELSE COALESCE(station_latest_bluetooth.devices_json, excluded.devices_json)
@@ -886,11 +979,244 @@ export class Database {
         `).bind(
           stationId, timestamp, bleTotalPackets, bleTotalMacs, bleUniqueDevices,
           bleRandomMacs, blePublicMacs, bleBeacons, bleSmartphones, bleWearables,
-          bleAudio, bleOther, classicTotal, scanDurationMs, devicesJson
+          bleAudio, bleOther, classicTotal, scanDurationMs, devicesJson,
+          scanMode, ble4Count, ble5Count, bleSensors
         )
       ]);
-    } catch (err) {
-      console.error("[Database] Error saving Bluetooth telemetry:", err);
+    };
+
+    try {
+      await execBatch();
+    } catch (err: any) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such column")) {
+        await this.ensureC6Schema();
+        await execBatch();
+      } else {
+        console.error("[Database] Error saving Bluetooth telemetry:", err);
+      }
+    }
+
+    // Persist decoded environmental BLE sensor readings (Xiaomi MiBeacon, Qingping, PVVX/ATC, BTHome)
+    const sensorDevs = incomingBle.filter(d =>
+      typeof d.temp_c === "number" || typeof d.humidity === "number" || typeof d.battery === "number"
+    );
+    if (sensorDevs.length > 0) {
+      await this.saveBleSensors(stationId, timestamp, sensorDevs);
+    }
+  }
+
+  async saveBleSensors(
+    stationId: string,
+    timestamp: number,
+    devices: Array<{ address: string; name?: string; vendor?: string; ble_ver?: string; temp_c?: number; humidity?: number; battery?: number; rssi: number }>
+  ): Promise<void> {
+    if (devices.length === 0) return;
+    const stmts: D1PreparedStatement[] = [];
+    for (const d of devices) {
+      const mac = (d.address || "").trim().toUpperCase();
+      if (!mac) continue;
+      const nameVal = d.name && d.name.trim() ? d.name.trim() : null;
+      const vendorVal = d.vendor || "Xiaomi/Qingping";
+      const bleVer = d.ble_ver || "BLE 4.x";
+      const tempC = typeof d.temp_c === "number" ? d.temp_c : null;
+      const hum = typeof d.humidity === "number" ? d.humidity : null;
+      const batt = typeof d.battery === "number" ? Math.round(d.battery) : null;
+      const rssi = typeof d.rssi === "number" ? d.rssi : null;
+
+      stmts.push(
+        this.db.prepare(`
+          INSERT INTO station_ble_sensor_readings (
+            station_id, timestamp, mac, name, vendor, ble_ver, temp_c, humidity, battery, rssi
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(station_id, mac, timestamp) DO UPDATE SET
+            name = COALESCE(NULLIF(excluded.name, ''), station_ble_sensor_readings.name),
+            temp_c = COALESCE(excluded.temp_c, station_ble_sensor_readings.temp_c),
+            humidity = COALESCE(excluded.humidity, station_ble_sensor_readings.humidity),
+            battery = COALESCE(excluded.battery, station_ble_sensor_readings.battery),
+            rssi = COALESCE(excluded.rssi, station_ble_sensor_readings.rssi)
+        `).bind(stationId, timestamp, mac, nameVal, vendorVal, bleVer, tempC, hum, batt, rssi),
+        this.db.prepare(`
+          INSERT INTO station_latest_ble_sensors (
+            station_id, mac, timestamp, name, vendor, ble_ver, temp_c, humidity, battery, rssi
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(station_id, mac) DO UPDATE SET
+            timestamp = excluded.timestamp,
+            name = COALESCE(NULLIF(excluded.name, ''), station_latest_ble_sensors.name),
+            vendor = COALESCE(excluded.vendor, station_latest_ble_sensors.vendor),
+            ble_ver = COALESCE(excluded.ble_ver, station_latest_ble_sensors.ble_ver),
+            temp_c = COALESCE(excluded.temp_c, station_latest_ble_sensors.temp_c),
+            humidity = COALESCE(excluded.humidity, station_latest_ble_sensors.humidity),
+            battery = COALESCE(excluded.battery, station_latest_ble_sensors.battery),
+            rssi = COALESCE(excluded.rssi, station_latest_ble_sensors.rssi)
+        `).bind(stationId, mac, timestamp, nameVal, vendorVal, bleVer, tempC, hum, batt, rssi)
+      );
+    }
+    if (stmts.length === 0) return;
+    try {
+      await this.db.batch(stmts);
+    } catch (err: any) {
+      if (String(err?.message || err || "").toLowerCase().includes("no such table")) {
+        await this.ensureC6Schema();
+        await this.db.batch(stmts);
+      } else {
+        console.error("[Database] Error saving BLE sensors:", err);
+      }
+    }
+  }
+
+  async getLatestBleSensors(stationId: string): Promise<BleSensorReadingRecord[]> {
+    try {
+      const res = await this.db.prepare(`
+        SELECT * FROM station_latest_ble_sensors
+        WHERE station_id = ?
+        ORDER BY timestamp DESC
+      `).bind(stationId).all<BleSensorReadingRecord>();
+      return res.results || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getBleSensorHistory(stationId: string, hours: number = 24): Promise<BleSensorReadingRecord[]> {
+    const cutoff = Math.floor(Date.now() / 1000) - (hours * 3600);
+    try {
+      const res = await this.db.prepare(`
+        SELECT id, station_id, timestamp, mac, name, vendor, ble_ver, temp_c, humidity, battery, rssi
+        FROM station_ble_sensor_readings
+        WHERE station_id = ? AND timestamp >= ?
+        ORDER BY timestamp ASC
+      `).bind(stationId, cutoff).all<BleSensorReadingRecord>();
+      return res.results || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async save802154Telemetry(
+    stationId: string,
+    timestamp: number,
+    z154?: I154Payload,
+    matterMdns?: MatterMdnsPayload[]
+  ): Promise<void> {
+    if (!z154 && (!matterMdns || matterMdns.length === 0)) return;
+    const channelsJson = JSON.stringify(Array.isArray(z154?.channels) ? z154!.channels : []);
+    const nodesJson = JSON.stringify(Array.isArray(z154?.nodes) ? z154!.nodes : []);
+    const mdnsJson = Array.isArray(matterMdns) && matterMdns.length > 0 ? JSON.stringify(matterMdns) : null;
+    const zigbeeCount = z154?.zigbee_count ?? 0;
+    const threadCount = z154?.thread_count ?? 0;
+    const totalPackets = z154?.total_packets ?? 0;
+    const scanDurationMs = z154?.scan_duration_ms ?? null;
+
+    const stmts: D1PreparedStatement[] = [];
+    if (z154) {
+      stmts.push(
+        this.db.prepare(`
+          INSERT INTO station_802154_scans (
+            station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json, nodes_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(station_id, timestamp) DO UPDATE SET
+            scan_duration_ms = excluded.scan_duration_ms,
+            zigbee_count = excluded.zigbee_count,
+            thread_count = excluded.thread_count,
+            total_packets = excluded.total_packets,
+            channels_json = excluded.channels_json,
+            nodes_json = excluded.nodes_json
+        `).bind(stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets, channelsJson, nodesJson)
+      );
+
+      for (const nd of (z154.nodes || [])) {
+        const nodeKey = `${nd.proto}|${nd.ch}|${nd.pan}|${nd.src}`.toUpperCase();
+        stmts.push(
+          this.db.prepare(`
+            INSERT INTO station_discovered_154_nodes (
+              station_id, node_key, proto, channel, pan_id, src, dst, frame_type, rssi, lqi, total_packets, last_seen
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(station_id, node_key) DO UPDATE SET
+              dst = excluded.dst,
+              frame_type = excluded.frame_type,
+              rssi = MAX(COALESCE(station_discovered_154_nodes.rssi, -120), excluded.rssi),
+              lqi = excluded.lqi,
+              total_packets = station_discovered_154_nodes.total_packets + excluded.total_packets,
+              last_seen = excluded.last_seen
+          `).bind(
+            stationId, nodeKey, nd.proto, nd.ch, nd.pan || null, nd.src || null,
+            nd.dst || null, nd.type || null, nd.rssi ?? null, nd.lqi ?? null,
+            nd.pkts || 1, timestamp
+          )
+        );
+      }
+    }
+
+    stmts.push(
+      this.db.prepare(`
+        INSERT INTO station_latest_802154 (
+          station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json, nodes_json, matter_mdns_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(station_id) DO UPDATE SET
+          timestamp = excluded.timestamp,
+          scan_duration_ms = COALESCE(excluded.scan_duration_ms, station_latest_802154.scan_duration_ms),
+          zigbee_count = CASE WHEN ? THEN excluded.zigbee_count ELSE station_latest_802154.zigbee_count END,
+          thread_count = CASE WHEN ? THEN excluded.thread_count ELSE station_latest_802154.thread_count END,
+          total_packets = CASE WHEN ? THEN excluded.total_packets ELSE station_latest_802154.total_packets END,
+          channels_json = CASE WHEN ? THEN excluded.channels_json ELSE station_latest_802154.channels_json END,
+          nodes_json = CASE WHEN ? THEN excluded.nodes_json ELSE station_latest_802154.nodes_json END,
+          matter_mdns_json = COALESCE(excluded.matter_mdns_json, station_latest_802154.matter_mdns_json)
+      `).bind(
+        stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets, channelsJson, nodesJson, mdnsJson,
+        z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0
+      )
+    );
+
+    try {
+      await this.db.batch(stmts);
+    } catch (err: any) {
+      if (String(err?.message || err || "").toLowerCase().includes("no such table")) {
+        await this.ensureC6Schema();
+        await this.db.batch(stmts);
+      } else {
+        console.error("[Database] Error saving 802.15.4 telemetry:", err);
+      }
+    }
+  }
+
+  async getLatest802154(stationId: string): Promise<I154LatestRecord | null> {
+    try {
+      const res = await this.db.prepare(`
+        SELECT * FROM station_latest_802154 WHERE station_id = ? LIMIT 1
+      `).bind(stationId).first<I154LatestRecord>();
+      return res ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async getRecent802154Scans(stationId: string, hours: number = 24): Promise<I154LatestRecord[]> {
+    const cutoff = Math.floor(Date.now() / 1000) - (hours * 3600);
+    try {
+      const res = await this.db.prepare(`
+        SELECT station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json
+        FROM station_802154_scans
+        WHERE station_id = ? AND timestamp >= ?
+        ORDER BY timestamp ASC
+      `).bind(stationId, cutoff).all<I154LatestRecord>();
+      return res.results || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getDiscovered154Nodes(stationId: string): Promise<Discovered154NodeRecord[]> {
+    try {
+      const res = await this.db.prepare(`
+        SELECT * FROM station_discovered_154_nodes
+        WHERE station_id = ?
+        ORDER BY last_seen DESC
+        LIMIT 100
+      `).bind(stationId).all<Discovered154NodeRecord>();
+      return res.results || [];
+    } catch {
+      return [];
     }
   }
 
@@ -913,7 +1239,8 @@ export class Database {
       const res = await this.db.prepare(`
         SELECT id, station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
                ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
-               ble_audio, ble_other, classic_total, scan_duration_ms
+               ble_audio, ble_other, classic_total, scan_duration_ms,
+               scan_mode, ble_4_count, ble_5_count, ble_sensors
         FROM station_bluetooth_summary
         WHERE station_id = ? AND timestamp >= ?
         ORDER BY timestamp ASC
@@ -1109,7 +1436,8 @@ export class Database {
       const res = await this.db.prepare(`
         SELECT id, station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
                ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
-               ble_audio, ble_other, classic_total, scan_duration_ms, devices_json
+               ble_audio, ble_other, classic_total, scan_duration_ms, devices_json,
+               scan_mode, ble_4_count, ble_5_count, ble_sensors
         FROM station_bluetooth_summary
         WHERE station_id = ? AND timestamp >= ?
         ORDER BY timestamp DESC
@@ -1201,7 +1529,8 @@ export class Database {
     channelAirtimeJson: string | null,
     bleMaxUnique: number,
     classicMax: number,
-    batteryMv: number | null
+    batteryMv: number | null,
+    z154MaxPkts: number = 0
   ): Promise<void> {
     const d = new Date(timestamp * 1000);
     const dateStr = d.toISOString().split("T")[0]; // YYYY-MM-DD
@@ -1209,17 +1538,18 @@ export class Database {
     const intervalIndex = Math.min(47, Math.max(0, Math.floor(secInDay / 1800)));
     const startTs = Math.floor(timestamp / 1800) * 1800;
 
-    try {
+    const runUpsert = async () => {
       await this.db.prepare(`
         INSERT INTO daily_30min_summaries (
-          station_id, date, interval_index, start_timestamp, channel_max_airtime, ble_max_unique, classic_max, battery_mv
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          station_id, date, interval_index, start_timestamp, channel_max_airtime, ble_max_unique, classic_max, battery_mv, z154_max_pkts
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(station_id, date, interval_index) DO UPDATE SET
           start_timestamp = excluded.start_timestamp,
           channel_max_airtime = COALESCE(excluded.channel_max_airtime, daily_30min_summaries.channel_max_airtime),
           ble_max_unique = MAX(daily_30min_summaries.ble_max_unique, excluded.ble_max_unique),
           classic_max = MAX(daily_30min_summaries.classic_max, excluded.classic_max),
-          battery_mv = COALESCE(excluded.battery_mv, daily_30min_summaries.battery_mv)
+          battery_mv = COALESCE(excluded.battery_mv, daily_30min_summaries.battery_mv),
+          z154_max_pkts = MAX(COALESCE(daily_30min_summaries.z154_max_pkts, 0), excluded.z154_max_pkts)
       `).bind(
         stationId,
         dateStr,
@@ -1228,10 +1558,20 @@ export class Database {
         channelAirtimeJson || "[]",
         bleMaxUnique,
         classicMax,
-        batteryMv ?? null
+        batteryMv ?? null,
+        z154MaxPkts
       ).run();
-    } catch (e) {
-      console.error("[DB upsertDaily30MinSummary error]:", e);
+    };
+
+    try {
+      await runUpsert();
+    } catch (e: any) {
+      if (String(e?.message || e || "").toLowerCase().includes("no such column")) {
+        await this.ensureC6Schema();
+        await runUpsert();
+      } else {
+        console.error("[DB upsertDaily30MinSummary error]:", e);
+      }
     }
   }
 
@@ -1272,6 +1612,11 @@ export class Database {
       { table: "station_latest_measurements", avgBytes: 250, desc: "Latest measurement snapshot per network" },
       { table: "station_latest_bluetooth", avgBytes: 300, desc: "Latest Bluetooth scan snapshot per station" },
       { table: "stations", avgBytes: 350, desc: "Fleet registered edge devices & tokens" },
+      { table: "station_ble_sensor_readings", avgBytes: 110, desc: "BLE environmental sensor time-series (temp, humidity, battery)" },
+      { table: "station_latest_ble_sensors", avgBytes: 110, desc: "Latest BLE environmental sensor snapshots" },
+      { table: "station_802154_scans", avgBytes: 280, desc: "IEEE 802.15.4 (Zigbee / Thread / Matter) channel scans" },
+      { table: "station_latest_802154", avgBytes: 420, desc: "Latest IEEE 802.15.4 & Wi-Fi Matter/Thread snapshot" },
+      { table: "station_discovered_154_nodes", avgBytes: 140, desc: "Discovered Zigbee & Thread/Matter 802.15.4 nodes" },
       { table: "d1_usage_daily", avgBytes: 120, desc: "Daily Cloudflare D1 read/write utilization history" },
     ];
 
@@ -1507,6 +1852,11 @@ export class Database {
           this.db.prepare("DELETE FROM station_latest_bluetooth WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM daily_summaries WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM daily_30min_summaries WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_latest_ble_sensors WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_802154_scans WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_latest_802154 WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_discovered_154_nodes WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_overview_cache WHERE station_id = ?").bind(stationId)
         ]
       : [];
@@ -1539,6 +1889,8 @@ export class Database {
     let btQuery = "DELETE FROM station_bluetooth_summary WHERE timestamp >= ? AND timestamp <= ?";
     let chQuery = "DELETE FROM station_channel_scans WHERE timestamp >= ? AND timestamp <= ?";
     let batQuery = "DELETE FROM station_battery_history WHERE timestamp >= ? AND timestamp <= ?";
+    let sensQuery = "DELETE FROM station_ble_sensor_readings WHERE timestamp >= ? AND timestamp <= ?";
+    let z154Query = "DELETE FROM station_802154_scans WHERE timestamp >= ? AND timestamp <= ?";
     const params: any[] = [fromTs, toTs];
 
     if (stationId && stationId.trim() !== "" && stationId !== "all") {
@@ -1547,6 +1899,8 @@ export class Database {
       btQuery += " AND station_id = ?";
       chQuery += " AND station_id = ?";
       batQuery += " AND station_id = ?";
+      sensQuery += " AND station_id = ?";
+      z154Query += " AND station_id = ?";
       params.push(stationId);
     }
 
@@ -1555,6 +1909,14 @@ export class Database {
     const r3 = await this.db.prepare(btQuery).bind(...params).run();
     const r4 = await this.db.prepare(chQuery).bind(...params).run();
     const r5 = await this.db.prepare(batQuery).bind(...params).run();
+    let delSens = 0;
+    let del154 = 0;
+    try {
+      const r6 = await this.db.prepare(sensQuery).bind(...params).run();
+      const r7 = await this.db.prepare(z154Query).bind(...params).run();
+      delSens = r6.meta?.changes ?? 0;
+      del154 = r7.meta?.changes ?? 0;
+    } catch {}
 
     if (stationId && stationId !== "all") {
       await this.invalidateOverviewCache(stationId);
@@ -1565,8 +1927,8 @@ export class Database {
     return {
       deletedMeasurements: r1.meta?.changes ?? 0,
       deletedAps: r2.meta?.changes ?? 0,
-      deletedBt: r3.meta?.changes ?? 0,
-      deletedChannels: r4.meta?.changes ?? 0,
+      deletedBt: (r3.meta?.changes ?? 0) + delSens,
+      deletedChannels: (r4.meta?.changes ?? 0) + del154,
       deletedBattery: r5.meta?.changes ?? 0
     };
   }

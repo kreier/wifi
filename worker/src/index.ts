@@ -43,7 +43,7 @@ export default {
       }
 
       // 4. Web Flasher Manifests & Firmware Assets
-      const fwVer = env.STABLE_VERSION || "1.1.13";
+      const fwVer = env.STABLE_VERSION || "1.2.0";
       const fwPath = (name: string) => `firmware/${name}?v=${encodeURIComponent(fwVer)}`;
       const manifestHeaders = {
         "Content-Type": "application/json; charset=utf-8",
@@ -219,6 +219,48 @@ export default {
         return new Response(JSON.stringify(manifest, null, 2), { status: 200, headers: manifestHeaders });
       }
 
+      if (path === "/manifest-c6-update.json" || path === "/firmware/manifest-c6-update.json" || path === "/manifest-esp32c6-update.json") {
+        const manifest = {
+          name: "Wi-Fi Monitor - ESP32-C6 (Update)",
+          version: fwVer,
+          funding_url: "https://github.com/kreier/wifi",
+          new_install_skip_erase: true,
+          builds: [
+            {
+              chipFamily: "ESP32-C6",
+              parts: [
+                { path: fwPath("bootloader-c6.bin"), offset: 0 },
+                { path: fwPath("partitions-c6.bin"), offset: 32768 },
+                { path: fwPath("boot_app0.bin"), offset: 57344 },
+                { path: fwPath("firmware-c6.bin"), offset: 65536 }
+              ]
+            }
+          ]
+        };
+        return new Response(JSON.stringify(manifest, null, 2), { status: 200, headers: manifestHeaders });
+      }
+
+      if (path === "/manifest-c6.json" || path === "/firmware/manifest-c6.json" || path === "/manifest-esp32c6.json") {
+        const manifest = {
+          name: "Wi-Fi Monitor - ESP32-C6 (Wi-Fi 6 / BLE 5 / 802.15.4)",
+          version: fwVer,
+          funding_url: "https://github.com/kreier/wifi",
+          new_install_prompt_erase: true,
+          builds: [
+            {
+              chipFamily: "ESP32-C6",
+              parts: [
+                { path: fwPath("bootloader-c6.bin"), offset: 0 },
+                { path: fwPath("partitions-c6.bin"), offset: 32768 },
+                { path: fwPath("boot_app0.bin"), offset: 57344 },
+                { path: fwPath("firmware-c6.bin"), offset: 65536 }
+              ]
+            }
+          ]
+        };
+        return new Response(JSON.stringify(manifest, null, 2), { status: 200, headers: manifestHeaders });
+      }
+
       if (path === "/manifest-update.json" || path === "/firmware/manifest-update.json") {
         const manifest = {
           name: "Wi-Fi Monitor (Update)",
@@ -260,6 +302,15 @@ export default {
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }
+              ]
+            },
+            {
+              chipFamily: "ESP32-C6",
+              parts: [
+                { path: fwPath("bootloader-c6.bin"), offset: 0 },
+                { path: fwPath("partitions-c6.bin"), offset: 32768 },
+                { path: fwPath("boot_app0.bin"), offset: 57344 },
+                { path: fwPath("firmware-c6.bin"), offset: 65536 }
               ]
             }
           ]
@@ -308,6 +359,15 @@ export default {
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }
+              ]
+            },
+            {
+              chipFamily: "ESP32-C6",
+              parts: [
+                { path: fwPath("bootloader-c6.bin"), offset: 0 },
+                { path: fwPath("partitions-c6.bin"), offset: 32768 },
+                { path: fwPath("boot_app0.bin"), offset: 57344 },
+                { path: fwPath("firmware-c6.bin"), offset: 65536 }
               ]
             }
           ]

@@ -1010,7 +1010,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.1.14</span>
+        <span class="brand-tag">v1.2.0</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1456,14 +1456,15 @@
         <div>
           <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
             <h3 id="bluetoothSectionTitle" style="font-size: 1.1rem; font-weight: 600; margin: 0;">2.4 GHz Bluetooth &amp; BLE Activity</h3>
-            <span id="btBleStatusBadge" style="background: rgba(59, 130, 246, 0.15); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600;">BLE &amp; Classic</span>
+            <span id="btBleStatusBadge" style="background: rgba(59, 130, 246, 0.15); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600;">BLE 4/5 &amp; Classic</span>
+            <span id="btScanModeBadge" style="background: rgba(148, 163, 184, 0.15); color: var(--text-muted); border: 1px solid rgba(148, 163, 184, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600;">Passive</span>
             <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg); margin-left: 0.4rem;">
               <button id="btnBtTf24" class="timeframe-btn active" onclick="setBluetoothTimeframe(24)">24h</button>
               <button id="btnBtTf48" class="timeframe-btn" onclick="setBluetoothTimeframe(48)">48h</button>
               <button id="btnBtTf168" class="timeframe-btn" onclick="setBluetoothTimeframe(168)">7d</button>
             </div>
           </div>
-          <span style="font-size: 0.8rem; color: var(--text-muted);">Payload fingerprinting & RPA de-randomization establishing unique device presence</span>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">BLE 4.x/5.x extended advertising, hourly active SCAN_RSP enrichment, &amp; environmental sensor decoding</span>
         </div>
         <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
           <span id="btLastScanTime" style="font-size: 0.8rem; color: var(--text-muted);">Last scan: —</span>
@@ -1483,6 +1484,10 @@
         <div class="metric-box">
           <div class="metric-label">Address Privacy</div>
           <div class="metric-val" id="stat-ble-privacy" style="color: #f59e0b; font-size: 0.85rem;">—</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">BLE 4.x / 5.x</div>
+          <div class="metric-val" id="stat-ble-versions" style="font-size: 0.85rem; color: #818cf8;">—</div>
         </div>
         <div class="metric-box">
           <div class="metric-label">Classic BT Devices</div>
@@ -1535,12 +1540,111 @@
       </div>
     </div>
 
+    <!-- Environmental BLE Sensors (Xiaomi MiBeacon, Qingping, PVVX/ATC, BTHome) -->
+    <div id="bleSensorsSection" class="card" style="display: none; padding: 1.25rem 1.5rem; gap: 1rem; margin-bottom: 2rem;">
+      <div class="chart-header" style="flex-wrap: wrap; gap: 0.75rem;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <h3 id="bleSensorsTitle" style="font-size: 1.1rem; font-weight: 600; margin: 0;">Environmental BLE Sensors</h3>
+            <span id="bleSensorsCountBadge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600;">0 Sensors</span>
+            <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg); margin-left: 0.4rem;">
+              <button id="btnSensTf24" class="timeframe-btn active" onclick="setSensorTimeframe(24)">24h</button>
+              <button id="btnSensTf48" class="timeframe-btn" onclick="setSensorTimeframe(48)">48h</button>
+              <button id="btnSensTf168" class="timeframe-btn" onclick="setSensorTimeframe(168)">7d</button>
+            </div>
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">Temperature, humidity &amp; battery telemetry from Xiaomi MiBeacon (0xFE95), Qingping, PVVX/ATC &amp; BTHome</span>
+        </div>
+      </div>
+      <div id="bleSensorsCards" class="grid-cards" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.85rem;"></div>
+      <div class="main-chart-wrap" style="height: 220px;">
+        <canvas id="bleSensorChart"></canvas>
+      </div>
+    </div>
+
+    <!-- IEEE 802.15.4 (Zigbee & Thread/Matter) + Wi-Fi Matter/Thread Section (ESP32-C6) -->
+    <div id="multiRadioSection" class="card" style="display: none; padding: 1.25rem 1.5rem; gap: 1rem; margin-bottom: 2rem;">
+      <div class="chart-header" style="flex-wrap: wrap; gap: 0.75rem;">
+        <div>
+          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+            <h3 style="font-size: 1.1rem; font-weight: 600; margin: 0;">Zigbee, Thread &amp; Matter Multi-Protocol Radio</h3>
+            <span id="z154StatusBadge" style="background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; font-weight: 600;">IEEE 802.15.4 &amp; mDNS</span>
+          </div>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">ESP32-C6 2.4 GHz Ch 11–26 promiscuous 802.15.4 capture &amp; Wi-Fi LAN Thread/Matter discovery</span>
+        </div>
+        <span id="z154LastScanTime" style="font-size: 0.8rem; color: var(--text-muted);">Last scan: —</span>
+      </div>
+
+      <div class="metrics-summary" style="grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));">
+        <div class="metric-box">
+          <div class="metric-label">Zigbee Nodes</div>
+          <div class="metric-val" id="stat-154-zigbee" style="color: #f59e0b;">0</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Thread / Matter (RF)</div>
+          <div class="metric-val" id="stat-154-thread" style="color: #c084fc;">0</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">802.15.4 Packets</div>
+          <div class="metric-val" id="stat-154-pkts" style="color: #38bdf8;">0</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Wi-Fi Thread / Matter</div>
+          <div class="metric-val" id="stat-matter-mdns" style="color: #10b981;">0</div>
+        </div>
+      </div>
+
+      <div id="z154ChartWrap" class="main-chart-wrap" style="height: 190px;">
+        <canvas id="z154ChannelChart"></canvas>
+      </div>
+
+      <div id="z154NodesWrap" style="overflow-x: auto;">
+        <h4 style="font-size: 0.92rem; font-weight: 600; margin-bottom: 0.5rem;">Detected IEEE 802.15.4 Nodes (Zigbee &amp; Thread/Matter)</h4>
+        <table>
+          <thead>
+            <tr>
+              <th>CH</th>
+              <th>Protocol</th>
+              <th>Frame Type</th>
+              <th>PAN ID</th>
+              <th>Source</th>
+              <th>Dest</th>
+              <th>RSSI</th>
+              <th>LQI</th>
+              <th>Packets</th>
+              <th>Last Seen</th>
+            </tr>
+          </thead>
+          <tbody id="z154NodesBody">
+            <tr><td colspan="10" style="text-align: center; color: var(--text-muted); padding: 1rem;">No 802.15.4 traffic captured yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="matterMdnsWrap" style="display: none; overflow-x: auto; border-top: 1px solid var(--card-border); padding-top: 0.85rem;">
+        <h4 style="font-size: 0.92rem; font-weight: 600; margin-bottom: 0.5rem;">Wi-Fi Network Thread Border Routers &amp; Matter Services (mDNS)</h4>
+        <table>
+          <thead>
+            <tr>
+              <th>Protocol Role</th>
+              <th>Service Name</th>
+              <th>mDNS Service</th>
+              <th>Host IP</th>
+              <th>Thread Network / Vendor</th>
+            </tr>
+          </thead>
+          <tbody id="matterMdnsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- Surrounding 2.4 GHz Scan Survey Table -->
     <div class="table-container">
       <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleSurveySection()">
-        <div style="display: flex; align-items: center; gap: 0.6rem;">
-          <h3 style="font-size: 1.1rem; font-weight: 600; margin: 0;">Surrounding 2.4 GHz Spectrum Survey</h3>
+        <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+          <h3 style="font-size: 1.1rem; font-weight: 600; margin: 0;">Surrounding Wi-Fi Spectrum Survey</h3>
           <span id="surveyCountBadge" style="font-size: 0.8rem; font-weight: 600; color: var(--primary);">0 APs Detected</span>
+          <span id="surveyGenSummary" style="font-size: 0.75rem; color: var(--text-muted);"></span>
         </div>
         <span id="surveyCollapseIcon" style="font-size: 0.85rem; color: var(--text-muted); padding: 0.2rem 0.5rem;">▶</span>
       </div>
@@ -1612,7 +1716,7 @@
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.1.13 Stable</span>
+          <span class="fw-badge">v1.2.0 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -1649,6 +1753,7 @@
               <option value="c3">ESP32-C3 Super Mini (RISC-V Single-Core)</option>
               <option value="s3">ESP32-S3 (Xtensa Dual-Core — DevKit, T-Display S3)</option>
               <option value="c5">ESP32-C5 (Wi-Fi 6 / Dual-Band 2.4 &amp; 5 GHz RISC-V)</option>
+              <option value="c6">ESP32-C6 (Wi-Fi 6 / BLE 5.x / Zigbee &amp; Thread 802.15.4 RISC-V)</option>
             </select>
             <div id="flashTargetDesc" style="font-size:0.775rem;color:var(--text-muted);margin-top:0.4rem;line-height:1.4;">
               For LILYGO TTGO T18, LILYGO T8, ESP32 DevKit V1, and custom WROOM / WROVER modules. Includes Classic Bluetooth + BLE.
@@ -1747,6 +1852,7 @@
               <option value="c3">ESP32-C3 Super Mini (RISC-V Single-Core)</option>
               <option value="s3">ESP32-S3 (Xtensa Dual-Core — DevKit, T-Display S3)</option>
               <option value="c5">ESP32-C5 (Wi-Fi 6 / Dual-Band 2.4 &amp; 5 GHz RISC-V)</option>
+              <option value="c6">ESP32-C6 (Wi-Fi 6 / BLE 5.x / Zigbee &amp; Thread 802.15.4 RISC-V)</option>
             </select>
           </div>
 
@@ -1813,7 +1919,7 @@
               </li>
               <li class="flash-step-item">
                 <span class="flash-step-num">3</span>
-                <div><strong>Select Board Profile:</strong> Choose your hardware profile (<strong>LILYGO T18</strong>, <strong>LILYGO T8</strong>, <strong>ESP32 DevKit V1</strong>, <strong>ESP32-C3 Super Mini</strong>, <strong>ESP32-S3</strong>, <strong>ESP32-C5</strong>, or <strong>Custom</strong>) to configure status LED and battery ADC pins.</div>
+                <div><strong>Select Board Profile:</strong> Choose your hardware profile (<strong>LILYGO T18</strong>, <strong>LILYGO T8</strong>, <strong>ESP32 DevKit V1</strong>, <strong>ESP32-C3 Super Mini</strong>, <strong>ESP32-S3</strong>, <strong>ESP32-C5</strong>, <strong>ESP32-C6</strong>, or <strong>Custom</strong>) to configure status/RGB LED and battery ADC pins.</div>
               </li>
               <li class="flash-step-item">
                 <span class="flash-step-num">4</span>
@@ -2441,7 +2547,7 @@
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.1.14)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.2.0)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -2597,6 +2703,7 @@
       });
     }
 
+
     document.addEventListener("keydown", function(e) {
       if (e.key === "Escape") {
         closeFlashModal();
@@ -2614,6 +2721,7 @@
         if (btn) btn.classList.toggle("active", t === tab);
       });
     }
+
 
     // =========================================================================
     // USB Web Serial OTA Bank Inspector & Switcher (esptool-js)
@@ -3351,6 +3459,19 @@
         bootFile: "bootloader-c5.bin",
         bootOffset: "0x0",
         mergedFile: "firmware-esp32c5-merged.bin"
+      },
+      c6: {
+        name: "ESP32-C6 (Wi-Fi 6 / BLE 5 / 802.15.4)",
+        shortName: "ESP32-C6",
+        desc: "For ESP32-C6 SuperMini / DevKit nodes. 2.4 GHz Wi-Fi 6 (802.11ax), BLE 5.x + sensors, IEEE 802.15.4 (Zigbee & Thread/Matter), RGB LED GPIO 8.",
+        chipArg: "esp32c6",
+        manifestUpdate: "manifest-c6-update.json",
+        manifestClean: "manifest-c6.json",
+        fwFile: "firmware-c6.bin",
+        partFile: "partitions-c6.bin",
+        bootFile: "bootloader-c6.bin",
+        bootOffset: "0x0",
+        mergedFile: "firmware-esp32c6-merged.bin"
       }
     };
 
@@ -3414,7 +3535,7 @@
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile + "?v=1.1.13";
+        const fullManifestPath = basePath + manifestFile + "?v=1.2.0";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3426,7 +3547,7 @@
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file + "?v=1.1.13";
+          el.href = basePath + "firmware/" + file + "?v=1.2.0";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }
@@ -3467,6 +3588,7 @@
         prompt("Copy command:", text);
       });
     }
+
 
     // --- Settings & Admin Panel Management ---
     function getAdminToken() {
@@ -4691,6 +4813,7 @@
       });
     }
 
+
     function toggleSelectAllOutliers(checked) {
       const chks = document.querySelectorAll(".outlier-row-chk");
       chks.forEach(function(c) { c.checked = checked; });
@@ -4936,7 +5059,7 @@
     });
 
     let currentStationLastSeen = 0;
-    let loadedHistoryWindows = { latency: 24, channel: 24, bluetooth: 24 };
+    let loadedHistoryWindows = { latency: 24, channel: 24, bluetooth: 24, sensors: 24 };
 
     async function ensureExtendedHistory(type, hours) {
       if (!currentStationId || !currentStationData) return;
@@ -4958,6 +5081,9 @@
         } else if (type === "bluetooth" && Array.isArray(payload.bluetooth_history)) {
           currentStationData.bluetooth_history = payload.bluetooth_history;
           loadedHistoryWindows.bluetooth = hours;
+        } else if (type === "sensors" && Array.isArray(payload.ble_sensor_history)) {
+          currentStationData.ble_sensor_history = payload.ble_sensor_history;
+          loadedHistoryWindows.sensors = hours;
         }
       } catch (err) {
         console.error("Failed to fetch extended " + type + " history:", err);
@@ -5107,7 +5233,7 @@
         const data = await res.json();
         currentStationLastSeen = (data.station && data.station.last_seen) ? data.station.last_seen : 0;
         const baseWin = data.history_window_hours || 24;
-        loadedHistoryWindows = { latency: baseWin, channel: baseWin, bluetooth: baseWin };
+        loadedHistoryWindows = { latency: baseWin, channel: baseWin, bluetooth: baseWin, sensors: baseWin };
 
         // 1. Update Header Banner
         const st = data.station;
@@ -5281,6 +5407,20 @@
           document.getElementById("surveyCountBadge").innerText = surveys.length + " APs Detected";
         }
 
+        const genEl = document.getElementById("surveyGenSummary");
+        if (genEl) {
+          let w6 = 0, w4 = 0, wLeg = 0;
+          surveys.forEach(function(s) {
+            const pm = (s.phy_mode || "").toUpperCase();
+            if (pm === "WIFI_6" || pm.includes("AX")) w6++;
+            else if (pm === "WIFI_4" || pm.includes("11N")) w4++;
+            else wLeg++;
+          });
+          genEl.innerHTML = surveys.length > 0
+            ? ('<span style="color:#10b981;font-weight:600;">Wi-Fi 6: ' + w6 + '</span> &bull; <span style="color:#38bdf8;">Wi-Fi 4: ' + w4 + '</span> &bull; Legacy: ' + wLeg)
+            : "";
+        }
+
         if (surveys.length > 0) {
           surveys.forEach(s => {
             const tr = document.createElement("tr");
@@ -5299,7 +5439,7 @@
               </td>
               <td>${q}%</td>
               <td>Ch ${s.channel || "?"}</td>
-              <td><span style="background:var(--badge-bg); padding:2px 6px; border-radius:4px; font-size:0.75rem;">${s.phy_mode || 'WIFI_4'}</span></td>
+              <td>${formatPhyModeBadge(s.phy_mode)}</td>
               <td>${s.encryption || 'Open'}</td>
               <td><span style="display: inline-flex; align-items: center; gap: 4px; color: #10b981; font-weight: 600; font-size: 0.75rem;"><span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981;"></span>Active</span></td>
             `;
@@ -5344,6 +5484,8 @@
         renderChannelUtilizationSection();
         updateBatteryUi(data);
         updateBluetoothUi(data);
+        renderBleSensorsSection(data);
+        renderMultiRadioSection(data);
 
         // If the user already selected 48h or 7d before this refresh, lazily hydrate it
         if (selectedLatencyTimeframe > loadedHistoryWindows.latency) {
@@ -5355,6 +5497,11 @@
         if (selectedBluetoothTimeframe > loadedHistoryWindows.bluetooth) {
           ensureExtendedHistory("bluetooth", selectedBluetoothTimeframe).then(function() {
             if (currentStationData) updateBluetoothUi(currentStationData);
+          });
+        }
+        if (selectedSensorTimeframe > loadedHistoryWindows.sensors) {
+          ensureExtendedHistory("sensors", selectedSensorTimeframe).then(function() {
+            if (currentStationData) renderBleSensorsSection(currentStationData);
           });
         }
 
@@ -5379,6 +5526,23 @@
         const batSec = document.getElementById("batterySection");
         if (batSec) batSec.style.display = "none";
       }
+    }
+
+    function formatPhyModeBadge(phyMode) {
+      const pm = (phyMode || "WIFI_4").toUpperCase();
+      if (pm === "WIFI_6" || pm.includes("AX")) {
+        return '<span style="background:rgba(16,185,129,0.16); color:#10b981; border:1px solid rgba(16,185,129,0.35); padding:2px 7px; border-radius:4px; font-size:0.75rem; font-weight:700;">Wi-Fi 6 (ax)</span>';
+      }
+      if (pm === "WIFI_4" || pm.includes("11N")) {
+        return '<span style="background:var(--badge-bg); color:var(--text-main); padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 4 (n)</span>';
+      }
+      if (pm === "WIFI_3" || pm.includes("11G")) {
+        return '<span style="background:rgba(245,158,11,0.15); color:#f59e0b; padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 3 (g)</span>';
+      }
+      if (pm === "WIFI_1" || pm.includes("11B")) {
+        return '<span style="background:rgba(239,68,68,0.15); color:#ef4444; padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 1 (b)</span>';
+      }
+      return '<span style="background:var(--badge-bg); padding:2px 6px; border-radius:4px; font-size:0.75rem;">' + escapeHtml(pm) + '</span>';
     }
 
     function escapeHtml(str) {
@@ -5650,6 +5814,7 @@
       });
     }
 
+
     function renderMainOverviewChart(labels, sortedBuckets, bucketMap, networks) {
       const ctx = document.getElementById("trendChart");
       if (!ctx) return;
@@ -5742,6 +5907,7 @@
         }
       });
     }
+
 
     function renderIndividualTargetChart(target, labels, sortedBuckets, bucketMap, networks) {
       const canvasId = "chart-" + target.key;
@@ -5850,6 +6016,7 @@
       });
     }
 
+
     let channelChartInstance = null;
     let selectedChannelView = "combined"; // 'combined', 'non_overlapping', 'all_individual'
     let showScanTime = true;
@@ -5955,7 +6122,7 @@
             ) : '<span style="color: var(--text-muted);">—</span>') + '</td>' +
             '<td>' + (q !== null ? (q + '%') : '<span style="color: var(--text-muted);">—</span>') + '</td>' +
             '<td>Ch ' + (s.channel || "?") + '</td>' +
-            '<td><span style="background:var(--badge-bg); color: var(--text-muted); padding:2px 6px; border-radius:4px; font-size:0.75rem;">' + escapeHtml(s.phy_mode || 'WIFI_4') + '</span></td>' +
+            '<td>' + formatPhyModeBadge(s.phy_mode) + '</td>' +
             '<td style="color: var(--text-muted);">' + escapeHtml(s.encryption || 'Open') + '</td>' +
             '<td><span title="' + (s.last_seen ? new Date(s.last_seen * 1000).toLocaleString() : '') + '" style="color: #f59e0b; font-size: 0.75rem; font-weight: 500;">' + formatLastSeen(s.last_seen) + '</span></td>';
 
@@ -7578,6 +7745,7 @@
       });
     }
 
+
     let currentBtTableMode = 'current';
     let btDrawerOpen = true;
     let bluetoothChartInstance = null;
@@ -7600,11 +7768,11 @@
       if (titleEl) titleEl.innerText = "Discovered Bluetooth Devices (Current Cycle)";
       if (tableHead) {
         tableHead.innerHTML = '<tr>' +
-          '<th>Type</th>' +
+          '<th>Radio / Ver</th>' +
           '<th>Address</th>' +
-          '<th>Device Name / Beacon Identifier</th>' +
+          '<th>Device Name / Sensor Data</th>' +
           '<th>Vendor / Ecosystem</th>' +
-          '<th>Category</th>' +
+          '<th>PHY / Category</th>' +
           '<th>Signal (RSSI)</th>' +
         '</tr>';
       }
@@ -7652,14 +7820,42 @@
         const catLabel = d.category ? (d.category.charAt(0).toUpperCase() + d.category.slice(1)) : 'General';
         const catBadge = '<span class="pill" style="font-size: 0.72rem; padding: 2px 7px;">' + catLabel + '</span>';
 
-        const nameDisplay = d.name ? ('<strong>' + escapeHtml(d.name) + '</strong>') : '<span style="color:var(--text-muted); font-style:italic;">Payload Fingerprinted</span>';
+        const isBle5 = (d.ble_ver === 'BLE 5.x');
+        const verPill = isBle5
+          ? '<span class="pill" style="background: rgba(129, 140, 248, 0.18); color: #818cf8; font-weight: 700; font-size: 0.72rem; padding: 2px 7px;">BLE 5.x</span>'
+          : '<span class="pill" style="background: rgba(244, 114, 182, 0.16); color: #f472b6; font-weight: 700; font-size: 0.72rem; padding: 2px 7px;">BLE 4.x</span>';
+
+        const phyPduParts = [];
+        if (d.phy) phyPduParts.push(escapeHtml(d.phy));
+        if (d.pdu && d.pdu !== 'Legacy') phyPduParts.push(escapeHtml(d.pdu));
+        if (typeof d.plen === 'number' && d.plen > 0) phyPduParts.push(d.plen + 'B');
+        const phyDetail = phyPduParts.length > 0
+          ? ' <span style="font-size:0.7rem; color:var(--text-muted);">' + phyPduParts.join(' · ') + '</span>'
+          : '';
+
+        let extraTags = '';
+        if (d.svc) extraTags += ' <code style="font-size:0.68rem; color:var(--text-muted);">0x' + escapeHtml(d.svc) + '</code>';
+        if (typeof d.tx_power === 'number' && d.tx_power !== 127) {
+          extraTags += ' <span style="font-size:0.68rem; color:#38bdf8;">TX:' + d.tx_power + 'dBm</span>';
+        }
+        let sensorLine = '';
+        if (typeof d.temp_c === 'number' || typeof d.humidity === 'number' || typeof d.battery === 'number' || d.sensor) {
+          const parts = [];
+          if (typeof d.temp_c === 'number') parts.push(d.temp_c.toFixed(1) + '°C');
+          if (typeof d.humidity === 'number') parts.push(d.humidity.toFixed(1) + '%');
+          if (typeof d.battery === 'number') parts.push('Batt ' + d.battery + '%');
+          const txt = parts.length > 0 ? parts.join(' · ') : escapeHtml(d.sensor || '');
+          sensorLine = '<div style="font-size:0.75rem; color:#34d399; font-weight:600; margin-top:2px;">🌡️ ' + txt + '</div>';
+        }
+
+        const nameDisplay = (d.name ? ('<strong>' + escapeHtml(d.name) + '</strong>') : '<span style="color:var(--text-muted); font-style:italic;">Payload Fingerprinted</span>') + extraTags + sensorLine;
 
         rowsHtml += '<tr>' +
-          '<td><span class="pill" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 600; font-size: 0.72rem; padding: 2px 7px;">BLE</span></td>' +
+          '<td>' + verPill + '</td>' +
           '<td><div style="display:flex; align-items:center; gap:0.4rem;"><code>' + escapeHtml(d.address) + '</code> ' + addrBadge + '</div></td>' +
           '<td>' + nameDisplay + '</td>' +
           '<td>' + escapeHtml(d.vendor || 'Generic') + '</td>' +
-          '<td>' + catBadge + '</td>' +
+          '<td><div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;">' + catBadge + phyDetail + '</div></td>' +
           '<td>' +
             '<div style="display:flex; align-items:center; gap:0.5rem;">' +
               '<div class="rssi-bar-wrap" style="min-width:70px;"><div class="rssi-bar"><div class="rssi-fill" style="width:' + pct + '%; background:' + rssiBarColor + ';"></div></div></div>' +
@@ -7704,22 +7900,34 @@
       const uEl = document.getElementById("stat-ble-unique");
       const mEl = document.getElementById("stat-ble-macs");
       const pEl = document.getElementById("stat-ble-privacy");
+      const verEl = document.getElementById("stat-ble-versions");
       const cEl = document.getElementById("stat-classic-total");
       const vEl = document.getElementById("stat-bt-vendors");
       const tEl = document.getElementById("stat-bt-types");
       const timeEl = document.getElementById("btLastScanTime");
+      const modeBadge = document.getElementById("btScanModeBadge");
 
       if (!bt) {
         if (uEl) uEl.innerText = "—";
         if (mEl) mEl.innerText = "—";
         if (pEl) pEl.innerText = "—";
+        if (verEl) verEl.innerText = "—";
         if (cEl) cEl.innerText = "—";
         if (vEl) vEl.innerText = "—";
         if (tEl) tEl.innerText = "—";
         if (timeEl) timeEl.innerText = "No Bluetooth telemetry received";
+        if (modeBadge) modeBadge.innerText = "—";
         renderBluetoothTable(data);
         renderBluetoothChart([]);
         return;
+      }
+
+      if (modeBadge) {
+        const isActive = (bt.scan_mode === "active");
+        modeBadge.innerText = isActive ? "Hourly Active (SCAN_RSP)" : "Passive Eco";
+        modeBadge.style.color = isActive ? "#10b981" : "var(--text-muted)";
+        modeBadge.style.background = isActive ? "rgba(16, 185, 129, 0.15)" : "rgba(148, 163, 184, 0.15)";
+        modeBadge.style.borderColor = isActive ? "rgba(16, 185, 129, 0.35)" : "rgba(148, 163, 184, 0.3)";
       }
 
       if (uEl) uEl.innerText = String(bt.ble_unique_devices ?? 0);
@@ -7728,6 +7936,14 @@
         const rpa = bt.ble_random_macs ?? 0;
         const pub = bt.ble_public_macs ?? 0;
         pEl.innerHTML = '<span style="color:#f59e0b;">' + rpa + ' RPA</span> / <span style="color:#10b981;">' + pub + ' Public</span>';
+      }
+      if (verEl) {
+        let b4 = bt.ble_4_count ?? 0;
+        let b5 = bt.ble_5_count ?? 0;
+        if (b4 === 0 && b5 === 0 && (bt.ble_unique_devices ?? 0) > 0) {
+          b4 = bt.ble_unique_devices;
+        }
+        verEl.innerHTML = '<span style="color:#f472b6;">' + b4 + ' BLE 4.x</span> / <span style="color:#818cf8;">' + b5 + ' BLE 5.x</span>';
       }
       if (cEl) cEl.innerText = String(bt.classic_total ?? 0);
 
@@ -7916,6 +8132,303 @@
                 font: { size: 11 }
               }
             }
+          }
+        }
+      });
+    }
+
+    let selectedSensorTimeframe = 24;
+    let bleSensorChartInstance = null;
+    let z154ChartInstance = null;
+
+    function setSensorTimeframe(hours) {
+      selectedSensorTimeframe = hours;
+      [24, 48, 168].forEach(function(h) {
+        const btn = document.getElementById("btnSensTf" + h);
+        if (btn) btn.classList.toggle("active", h === hours);
+      });
+      if (currentStationData) renderBleSensorsSection(currentStationData);
+      if (hours > (loadedHistoryWindows.sensors || 24)) {
+        ensureExtendedHistory("sensors", hours).then(function() {
+          if (currentStationData) renderBleSensorsSection(currentStationData);
+        });
+      }
+    }
+
+    function renderBleSensorsSection(data) {
+      const sec = document.getElementById("bleSensorsSection");
+      const cardsEl = document.getElementById("bleSensorsCards");
+      const badgeEl = document.getElementById("bleSensorsCountBadge");
+      if (!sec || !cardsEl) return;
+
+      const latest = (data && Array.isArray(data.latest_ble_sensors)) ? data.latest_ble_sensors : [];
+      const rawHist = (data && Array.isArray(data.ble_sensor_history)) ? data.ble_sensor_history : [];
+
+      if (latest.length === 0 && rawHist.length === 0) {
+        sec.style.display = "none";
+        return;
+      }
+      sec.style.display = "flex";
+      if (badgeEl) badgeEl.innerText = latest.length + (latest.length === 1 ? " Sensor" : " Sensors");
+
+      let cardsHtml = "";
+      latest.forEach(function(s) {
+        const title = s.name ? escapeHtml(s.name) : escapeHtml(s.mac);
+        const tempStr = (typeof s.temp_c === "number") ? s.temp_c.toFixed(1) + "°C" : "—";
+        const humStr = (typeof s.humidity === "number") ? s.humidity.toFixed(1) + "%" : "—";
+        const battStr = (typeof s.battery === "number") ? s.battery + "%" : "—";
+        const verPill = (s.ble_ver === "BLE 5.x")
+          ? '<span class="pill" style="background:rgba(129,140,248,0.18);color:#818cf8;font-size:0.68rem;padding:1px 6px;">BLE 5.x</span>'
+          : '<span class="pill" style="background:rgba(244,114,182,0.16);color:#f472b6;font-size:0.68rem;padding:1px 6px;">BLE 4.x</span>';
+        cardsHtml += '<div class="metric-box" style="padding:0.85rem; text-align:left;">' +
+          '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">' +
+            '<div><strong style="font-size:0.95rem;">' + title + '</strong><div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">' + escapeHtml(s.mac) + '</div></div>' +
+            verPill +
+          '</div>' +
+          '<div style="display:flex; gap:1rem; margin-top:0.55rem; align-items:baseline; flex-wrap:wrap;">' +
+            '<div><span style="font-size:1.35rem; font-weight:700; color:#f97316;">' + tempStr + '</span></div>' +
+            '<div><span style="font-size:1.15rem; font-weight:700; color:#38bdf8;">' + humStr + '</span></div>' +
+            '<div style="font-size:0.78rem; color:#10b981; font-weight:600;">🔋 ' + battStr + '</div>' +
+          '</div>' +
+          '<div style="font-size:0.7rem; color:var(--text-muted); margin-top:0.4rem;">' +
+            escapeHtml(s.vendor || "BLE Sensor") + ' · ' + (s.rssi ?? "?") + ' dBm · ' + formatLastSeen(s.timestamp) +
+          '</div>' +
+        '</div>';
+      });
+      cardsEl.innerHTML = cardsHtml;
+      renderBleSensorChart(rawHist, latest);
+    }
+
+    function renderBleSensorChart(rawHist, latest) {
+      const canvas = document.getElementById("bleSensorChart");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      if (bleSensorChartInstance) {
+        bleSensorChartInstance.destroy();
+        bleSensorChartInstance = null;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const cutoffSec = nowSec - (selectedSensorTimeframe * 3600);
+      const hist = (rawHist || []).filter(function(r) { return r.timestamp >= cutoffSec; });
+      if (hist.length === 0) return;
+
+      // Chart primary sensor (first in latest, or most frequent MAC)
+      const primaryMac = (latest && latest[0] && latest[0].mac) ? latest[0].mac : hist[0].mac;
+      const series = hist.filter(function(r) { return r.mac === primaryMac; });
+      const labels = series.map(function(r) {
+        const d = new Date(r.timestamp * 1000);
+        return selectedSensorTimeframe > 24
+          ? (d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
+          : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      });
+
+      const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+      const gridColor = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.06)";
+      const textColor = isDark ? "#94a3b8" : "#64748b";
+
+      bleSensorChartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: "Temperature (°C)",
+              data: series.map(function(r) { return r.temp_c; }),
+              borderColor: "#f97316",
+              backgroundColor: "rgba(249, 115, 22, 0.1)",
+              yAxisID: "y",
+              tension: 0.25,
+              borderWidth: 2,
+              pointRadius: series.length > 80 ? 0 : 2,
+              spanGaps: true
+            },
+            {
+              label: "Humidity (%)",
+              data: series.map(function(r) { return r.humidity; }),
+              borderColor: "#38bdf8",
+              backgroundColor: "rgba(56, 189, 248, 0.08)",
+              yAxisID: "y1",
+              tension: 0.25,
+              borderWidth: 2,
+              pointRadius: series.length > 80 ? 0 : 2,
+              spanGaps: true
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { labels: { color: textColor, boxWidth: 12, font: { size: 11 } } }
+          },
+          scales: {
+            x: { grid: { color: gridColor }, ticks: { color: textColor, maxTicksLimit: 12, font: { size: 10 } } },
+            y: { type: "linear", position: "left", grid: { color: gridColor }, ticks: { color: "#f97316", font: { size: 10 } }, title: { display: true, text: "°C", color: "#f97316" } },
+            y1: { type: "linear", position: "right", grid: { drawOnChartArea: false }, ticks: { color: "#38bdf8", font: { size: 10 } }, title: { display: true, text: "% RH", color: "#38bdf8" } }
+          }
+        }
+      });
+    }
+
+    function renderMultiRadioSection(data) {
+      const sec = document.getElementById("multiRadioSection");
+      if (!sec) return;
+
+      const latest154 = data ? data.latest_802154 : null;
+      const discNodes = (data && Array.isArray(data.discovered_154_nodes)) ? data.discovered_154_nodes : [];
+      const matterList = (data && Array.isArray(data.matter_mdns)) ? data.matter_mdns : [];
+      const boardType = (data && data.station && data.station.board_type) ? String(data.station.board_type).toUpperCase() : "";
+      const isC6 = boardType.includes("C6");
+
+      if (!latest154 && discNodes.length === 0 && matterList.length === 0 && !isC6) {
+        sec.style.display = "none";
+        return;
+      }
+      sec.style.display = "flex";
+
+      const zbEl = document.getElementById("stat-154-zigbee");
+      const thEl = document.getElementById("stat-154-thread");
+      const pkEl = document.getElementById("stat-154-pkts");
+      const mdnsEl = document.getElementById("stat-matter-mdns");
+      const timeEl = document.getElementById("z154LastScanTime");
+
+      if (zbEl) zbEl.innerText = String(latest154 ? (latest154.zigbee_count ?? 0) : 0);
+      if (thEl) thEl.innerText = String(latest154 ? (latest154.thread_count ?? 0) : 0);
+      if (pkEl) pkEl.innerText = String(latest154 ? (latest154.total_packets ?? 0) : 0);
+      if (mdnsEl) mdnsEl.innerText = String(matterList.length);
+      if (timeEl) {
+        timeEl.innerText = (latest154 && latest154.timestamp)
+          ? ("Last scan: " + new Date(latest154.timestamp * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " (" + formatLastSeen(latest154.timestamp) + ")")
+          : "Awaiting first ESP32-C6 802.15.4 cycle";
+      }
+
+      let chCounts = [];
+      if (latest154 && latest154.channels_json) {
+        try { chCounts = JSON.parse(latest154.channels_json); } catch {}
+      }
+      render154ChannelChart(Array.isArray(chCounts) && chCounts.length === 16 ? chCounts : new Array(16).fill(0));
+
+      const nodesBody = document.getElementById("z154NodesBody");
+      if (nodesBody) {
+        let liveNodes = [];
+        if (latest154 && latest154.nodes_json) {
+          try { liveNodes = JSON.parse(latest154.nodes_json); } catch {}
+        }
+        const liveKeys = new Set(liveNodes.map(function(n) { return (n.proto + "|" + n.ch + "|" + n.pan + "|" + n.src).toUpperCase(); }));
+        let rowsHtml = "";
+        liveNodes.forEach(function(nd) {
+          const isZb = (nd.proto === "Zigbee");
+          const pBadge = isZb
+            ? '<span class="pill" style="background:rgba(245,158,11,0.18);color:#f59e0b;font-weight:700;font-size:0.72rem;padding:2px 7px;">Zigbee</span>'
+            : '<span class="pill" style="background:rgba(192,132,252,0.18);color:#c084fc;font-weight:700;font-size:0.72rem;padding:2px 7px;">Thread / Matter</span>';
+          rowsHtml += '<tr>' +
+            '<td>Ch ' + nd.ch + '</td>' +
+            '<td>' + pBadge + '</td>' +
+            '<td>' + escapeHtml(nd.type || "Frame") + '</td>' +
+            '<td><code>' + escapeHtml(nd.pan || "0x----") + '</code></td>' +
+            '<td><code>' + escapeHtml(nd.src || "-") + '</code></td>' +
+            '<td><code>' + escapeHtml(nd.dst || "-") + '</code></td>' +
+            '<td>' + nd.rssi + ' dBm</td>' +
+            '<td>' + nd.lqi + '</td>' +
+            '<td>' + nd.pkts + '</td>' +
+            '<td><span style="color:#10b981;font-weight:600;font-size:0.75rem;">Active</span></td>' +
+          '</tr>';
+        });
+        discNodes.forEach(function(dn) {
+          if (liveKeys.has((dn.node_key || "").toUpperCase())) return;
+          const isZb = (dn.proto === "Zigbee");
+          const pBadge = isZb
+            ? '<span class="pill" style="background:rgba(245,158,11,0.12);color:#f59e0b;font-size:0.72rem;padding:2px 7px;">Zigbee</span>'
+            : '<span class="pill" style="background:rgba(192,132,252,0.12);color:#c084fc;font-size:0.72rem;padding:2px 7px;">Thread / Matter</span>';
+          rowsHtml += '<tr style="opacity:0.75;">' +
+            '<td>Ch ' + dn.channel + '</td>' +
+            '<td>' + pBadge + '</td>' +
+            '<td>' + escapeHtml(dn.frame_type || "Frame") + '</td>' +
+            '<td><code>' + escapeHtml(dn.pan_id || "0x----") + '</code></td>' +
+            '<td><code>' + escapeHtml(dn.src || "-") + '</code></td>' +
+            '<td><code>' + escapeHtml(dn.dst || "-") + '</code></td>' +
+            '<td>' + (dn.rssi ?? "—") + ' dBm</td>' +
+            '<td>' + (dn.lqi ?? "—") + '</td>' +
+            '<td>' + (dn.total_packets ?? 0) + '</td>' +
+            '<td style="color:#f59e0b;font-size:0.75rem;">' + formatLastSeen(dn.last_seen) + '</td>' +
+          '</tr>';
+        });
+        nodesBody.innerHTML = rowsHtml || '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);padding:1rem;">No Zigbee or Thread/Matter 802.15.4 packets detected on Ch 11–26 during last scan.</td></tr>';
+      }
+
+      const mdnsWrap = document.getElementById("matterMdnsWrap");
+      const mdnsBody = document.getElementById("matterMdnsBody");
+      if (mdnsWrap && mdnsBody) {
+        if (matterList.length > 0) {
+          mdnsWrap.style.display = "block";
+          let mHtml = "";
+          matterList.forEach(function(md) {
+            const isTbr = (md.service === "_meshcop._udp");
+            const rBadge = isTbr
+              ? '<span class="pill" style="background:rgba(192,132,252,0.18);color:#c084fc;font-weight:700;font-size:0.72rem;padding:2px 7px;">Thread Border Router</span>'
+              : '<span class="pill" style="background:rgba(16,185,129,0.18);color:#10b981;font-weight:700;font-size:0.72rem;padding:2px 7px;">' + escapeHtml(md.proto || "Matter") + '</span>';
+            const meta = [md.network_name ? ("Thread: " + escapeHtml(md.network_name)) : "", md.vendor ? escapeHtml(md.vendor) : ""].filter(Boolean).join(" · ") || "—";
+            mHtml += '<tr>' +
+              '<td>' + rBadge + '</td>' +
+              '<td><strong>' + escapeHtml(md.name || "Unnamed") + '</strong></td>' +
+              '<td><code>' + escapeHtml(md.service || "") + '</code></td>' +
+              '<td><code>' + escapeHtml(md.host || "—") + '</code></td>' +
+              '<td>' + meta + '</td>' +
+            '</tr>';
+          });
+          mdnsBody.innerHTML = mHtml;
+        } else {
+          mdnsWrap.style.display = "none";
+        }
+      }
+    }
+
+    function render154ChannelChart(chCounts) {
+      const canvas = document.getElementById("z154ChannelChart");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      if (z154ChartInstance) {
+        z154ChartInstance.destroy();
+        z154ChartInstance = null;
+      }
+
+      const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+      const gridColor = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.06)";
+      const textColor = isDark ? "#94a3b8" : "#64748b";
+      const labels = [];
+      for (let ch = 11; ch <= 26; ch++) labels.push("Ch " + ch);
+
+      z154ChartInstance = new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels: labels,
+          datasets: [{
+            label: "802.15.4 Frames (Ch 11–26)",
+            data: chCounts,
+            backgroundColor: labels.map(function(_, idx) {
+              const ch = 11 + idx;
+              return (ch === 15 || ch === 20 || ch === 25 || ch === 26)
+                ? "rgba(192, 132, 252, 0.75)"
+                : "rgba(245, 158, 11, 0.72)";
+            }),
+            borderRadius: 4
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: textColor, boxWidth: 12, font: { size: 11 } } }
+          },
+          scales: {
+            x: { grid: { color: gridColor }, ticks: { color: textColor, font: { size: 10 } } },
+            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, precision: 0, font: { size: 10 } } }
           }
         }
       });

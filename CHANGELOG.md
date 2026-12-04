@@ -6,12 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > **Version Note:** The platform maintains synchronized semantic versioning across all components:
-> - **Firmware:** Embedded application (`v1.1.x`) for ESP32, ESP32-C3, ESP32-S3, and ESP32-C5
-> - **Web & Worker:** Cloudflare Worker edge backend and Web Dashboard (`v1.1.x`)
+> - **Firmware:** Embedded application (`v1.2.x`) for ESP32, ESP32-C3, ESP32-S3, ESP32-C5, and ESP32-C6
+> - **Web & Worker:** Cloudflare Worker edge backend and Web Dashboard (`v1.2.x`)
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [1.2.0] - 2026-12-04
+
+### Added & Enhanced (ESP32-C6 Multi-Protocol Firmware, Wi-Fi 6, BLE 4/5 & Sensors, Zigbee & Thread/Matter)
+- **Dedicated ESP32-C6 Target & Hardware Profile (`platformio.ini`, `board_pins.h`, `app_config.h`, `led_controller.h`, `captive_portal.h`, `build-release.yml`, `ota.ts`, `index.ts`)**:
+  - Added `[env:esp32c6]` (`esp32-c6-devkitm-1`, `min_spiffs` dual-1.9MB OTA) and `BOARD_ESP32C6` preset with GPIO 8 WS2812 RGB status LED support (`rgbLedWrite`) and `has_wifi6` / `has_802154` capability flags.
+  - Added `esp32c6` OTA routing (`ota.ts`), Web Flasher manifests (`manifest-c6.json`, `manifest-c6-update.json`), and GitHub Release binary/merged-image packaging (`build-release.yml`).
+- **True Wi-Fi 6 (802.11ax) PHY Detection & HE Channel Analysis (`wifi_scanner.h`, `channel_analyzer.h`, `frontend.ts`)**:
+  - Upgraded `WifiScanner` to inspect `wifi_ap_record_t` (`phy_11ax`, `phy_11n`, `phy_11g`, `phy_11b`) via `WiFi.getScanInfoByIndex(i)`, reporting `WIFI_6` / `WIFI_4` / `WIFI_3` / `WIFI_1` and 2.4/5 GHz bands.
+  - Updated `ChannelAnalyzer` `wifi_pkt_rx_ctrl_t` guard to support ESP32-C6 802.11ax HE RX metadata.
+  - Added color-coded `Wi-Fi 6 (ax)` badges and Wi-Fi generation breakdown counts in the Web Dashboard.
+- **BLE 4.x vs BLE 5.x Detection, Hourly Active `SCAN_RSP` Enrichment & Environmental Sensor Decoding (`bluetooth_scanner.h`, `app_main.h`, `db.ts`, `frontend.ts`)**:
+  - Added `SOC_BLE_50_SUPPORTED` extended BLE scanning (`esp_ble_gap_set_ext_scan_params` / `BLEExtAdvertisingCallbacks`) to distinguish **BLE 4.x** (Legacy 31B 1M PDUs) from **BLE 5.x** (Extended/Periodic PDUs, >31B payloads, 2M/Coded PHYs) on ESP32-C6/C5/C3/S3 while merging `ADV_IND` + `SCAN_RSP` packets per MAC.
+  - Switched regular 10-minute BLE cycles to **Passive Eco** (`BLE_SCAN_TYPE_PASSIVE`, 4s) and added an **Hourly Active BLE Scan** (`BLE_SCAN_TYPE_ACTIVE`, 5s on boot and every 3600s) to harvest `SCAN_RSP` device names, TX Power, and GATT Service UUIDs, preserving learned names across subsequent passive cycles in D1.
+  - Added environmental sensor decoders for **Xiaomi MiBeacon (`0xFE95`, e.g. `58:2D:34:32:17:33`)**, **Qingping (`0xFDCD`)**, **PVVX/ATC (`0x181A`)**, and **BTHome v2 (`0xFCD2`)**, storing temperature, humidity, and battery readings in `station_ble_sensor_readings` / `station_latest_ble_sensors` and rendering per-sensor cards + 24h/48h/7d temperature & humidity charts in the Web UI.
+- **IEEE 802.15.4 (Zigbee & Thread/Matter) RF Scanner & Wi-Fi LAN mDNS Thread/Matter Probe (`ieee802154_scanner.h`, `matter_mdns_probe.h`, `0015_c6_ble5_sensors_and_802154.sql`, `frontend.ts`)**:
+  - Added time-multiplexed promiscuous IEEE 802.15.4 scanning across channels **11–26** on ESP32-C6 (`esp_ieee802154.h`, zero-stack overhead), classifying Zigbee vs Thread/Matter frames, PAN IDs, source/destination addresses, RSSI, and LQI.
+  - Added lightweight POSIX BSD UDP multicast DNS-SD probe (`224.0.0.251:5353`) for `_meshcop._udp.local` (Thread Border Routers), `_matter._tcp.local`, and `_matterc._udp.local` on the connected Wi-Fi LAN.
+  - Added D1 migration `0015_c6_ble5_sensors_and_802154.sql` and a dedicated **Zigbee, Thread & Matter Multi-Protocol Radio** dashboard panel with a Ch 11–26 bar chart, node registry table, and Wi-Fi mDNS service table.
 
 ---
 

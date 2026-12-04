@@ -1,6 +1,6 @@
 {
   "name": "Wi-Fi Monitor - ESP32-C3 (Update)",
-  "version": "1.1.13",
+  "version": "1.2.0",
   "funding_url": "https://github.com/kreier/wifi",
   "new_install_skip_erase": true,
   "builds": [
@@ -8,19 +8,19 @@
       "chipFamily": "ESP32-C3",
       "parts": [
         {
-          "path": "firmware/bootloader-c3.bin?v=1.1.13",
+          "path": "firmware/bootloader-c3.bin?v=1.2.0",
           "offset": 0
         },
         {
-          "path": "firmware/partitions-c3.bin?v=1.1.13",
+          "path": "firmware/partitions-c3.bin?v=1.2.0",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.1.13",
+          "path": "firmware/boot_app0.bin?v=1.2.0",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-c3.bin?v=1.1.13",
+          "path": "firmware/firmware-c3.bin?v=1.2.0",
           "offset": 65536
         }
       ]

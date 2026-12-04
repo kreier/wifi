@@ -61,6 +61,7 @@ public:
         config.hw.battery_divider = prefs.getFloat("bat_div", config.hw.battery_divider);
         config.hw.has_5ghz = prefs.getBool("has_5g", config.hw.has_5ghz);
         config.hw.has_wifi6 = prefs.getBool("has_w6", config.hw.has_wifi6);
+        config.hw.has_802154 = prefs.getBool("has_154", config.hw.has_802154);
 
         config.powerbank_keepalive = prefs.getBool("pb_alive", false);
         config.backup_enabled = prefs.getBool("bkp_en", false);
@@ -117,6 +118,7 @@ public:
         prefs.putFloat("bat_div", config.hw.battery_divider);
         prefs.putBool("has_5g", config.hw.has_5ghz);
         prefs.putBool("has_w6", config.hw.has_wifi6);
+        prefs.putBool("has_154", config.hw.has_802154);
 
         prefs.putBool("pb_alive", config.powerbank_keepalive);
         prefs.putBool("bkp_en", config.backup_enabled);

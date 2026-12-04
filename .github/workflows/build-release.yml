@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release Version Tag (e.g. v1.1.13)"
+        description: "Release Version Tag (e.g. v1.2.0)"
         required: true
-        default: "v1.1.13"
+        default: "v1.2.0"
 
 permissions:
   contents: write
@@ -42,7 +42,7 @@ jobs:
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
           echo "Building firmware for version tag: ${TAG}"
 
-      - name: Build Unified ESP32 Firmware (ESP32, ESP32-C3, ESP32-S3, ESP32-C5)
+      - name: Build Unified ESP32 Firmware (ESP32, ESP32-C3, ESP32-S3, ESP32-C5, ESP32-C6)
         run: |
           set -o pipefail
           cd firmware
@@ -50,6 +50,7 @@ jobs:
           pio run -e esp32c3 | tee ../pio_build_esp32c3.log
           pio run -e esp32s3 | tee ../pio_build_esp32s3.log
           pio run -e esp32c5 | tee ../pio_build_esp32c5.log || true
+          pio run -e esp32c6 | tee ../pio_build_esp32c6.log
           cd ..
           for bin in firmware/.pio/build/*/firmware.bin; do
             SIZE=$(stat -c%s "$bin")
@@ -81,6 +82,12 @@ jobs:
             cp firmware/.pio/build/esp32c5/partitions.bin release_assets/partitions-esp32c5-${TAG}.bin
             cp firmware/.pio/build/esp32c5/bootloader.bin release_assets/bootloader-esp32c5-${TAG}.bin
           fi
+
+          if [ -f firmware/.pio/build/esp32c6/firmware.bin ]; then
+            cp firmware/.pio/build/esp32c6/firmware.bin release_assets/firmware-esp32c6-${TAG}.bin
+            cp firmware/.pio/build/esp32c6/partitions.bin release_assets/partitions-esp32c6-${TAG}.bin
+            cp firmware/.pio/build/esp32c6/bootloader.bin release_assets/bootloader-esp32c6-${TAG}.bin
+          fi
           
           BOOT_APP0=$(find ~/.platformio -name "boot_app0.bin" 2>/dev/null | head -n 1)
           if [ -n "$BOOT_APP0" ] && [ -f "$BOOT_APP0" ]; then
@@ -99,6 +106,8 @@ jobs:
           ]
           if os.path.exists(f'release_assets/firmware-esp32c5-{tag}.bin'):
               targets.append(('esp32c5', 0x0))
+          if os.path.exists(f'release_assets/firmware-esp32c6-{tag}.bin'):
+              targets.append(('esp32c6', 0x0))
 
           for name, bl_offset in targets:
               fw = open(f'release_assets/firmware-{name}-{tag}.bin', 'rb').read()
@@ -137,6 +146,13 @@ jobs:
             sha256sum partitions-esp32c5-${TAG}.bin >> checksums.txt
             sha256sum bootloader-esp32c5-${TAG}.bin >> checksums.txt
             sha256sum firmware-esp32c5-merged-${TAG}.bin >> checksums.txt
+          fi
+
+          if [ -f "firmware-esp32c6-${TAG}.bin" ]; then
+            sha256sum firmware-esp32c6-${TAG}.bin >> checksums.txt
+            sha256sum partitions-esp32c6-${TAG}.bin >> checksums.txt
+            sha256sum bootloader-esp32c6-${TAG}.bin >> checksums.txt
+            sha256sum firmware-esp32c6-merged-${TAG}.bin >> checksums.txt
           fi
 
           if [ -f boot_app0.bin ]; then sha256sum boot_app0.bin >> checksums.txt; fi

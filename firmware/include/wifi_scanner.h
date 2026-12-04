@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <vector>
 #include "app_state.h"
 
@@ -9,7 +10,7 @@ class WifiScanner {
 public:
     static std::vector<SurveyItem> performScan(uint32_t &scanDurationMs) {
         std::vector<SurveyItem> results;
-        Serial.println(F("[Scanner] Scanning 2.4 GHz Wi-Fi spectrum..."));
+        Serial.println(F("[Scanner] Scanning Wi-Fi spectrum..."));
 
         // Set station mode for scanning
         WiFi.mode(WIFI_STA);
@@ -17,7 +18,7 @@ public:
         delay(100);
 
         uint32_t startMs = millis();
-        // Parameters: async=false, show_hidden=true, passive=false, max_ms_per_chan=300
+        // Parameters: async=false, show_hidden=true
         int16_t n = WiFi.scanNetworks(false, true);
         scanDurationMs = millis() - startMs;
 
@@ -41,15 +42,18 @@ public:
             item.bssid.toUpperCase();
             item.rssi = WiFi.RSSI(i);
             item.quality = calculateQuality(item.rssi);
-            item.encryption = getEncryptionString(WiFi.encryptionType(i));
+            wifi_auth_mode_t auth = WiFi.encryptionType(i);
+            item.encryption = getEncryptionString(auth);
             item.channel = (uint8_t)WiFi.channel(i);
-            item.band = "2.4 GHz";
-            item.phy_mode = determinePhyMode(WiFi.encryptionType(i), item.channel);
+            item.band = (item.channel > 14) ? "5 GHz" : "2.4 GHz";
+
+            const wifi_ap_record_t* ap = reinterpret_cast<const wifi_ap_record_t*>(WiFi.getScanInfoByIndex(i));
+            item.phy_mode = determinePhyMode(ap, auth, item.channel);
 
             results.push_back(item);
         }
 
-        // Free scan memory and turn off Wi-Fi radio to reclaim DRAM for Bluetooth scanning
+        // Free scan memory and turn off Wi-Fi radio to reclaim DRAM for Bluetooth / 802.15.4 scanning
         WiFi.scanDelete();
         WiFi.mode(WIFI_OFF);
         delay(50);
@@ -82,18 +86,21 @@ public:
         }
     }
 
-    static String determinePhyMode(wifi_auth_mode_t auth, uint8_t channel) {
-        // Standard ESP32 is 2.4 GHz supporting 802.11b (WIFI_1), 802.11g (WIFI_3), 802.11n (WIFI_4)
-        if (channel > 13) {
+    static String determinePhyMode(const wifi_ap_record_t* ap, wifi_auth_mode_t auth, uint8_t channel) {
+        if (ap) {
+#if defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(CONFIG_SOC_WIFI_HE_SUPPORT) && CONFIG_SOC_WIFI_HE_SUPPORT)
+            if (ap->phy_11ax) return "WIFI_6"; // 802.11ax (Wi-Fi 6)
+#endif
+            if (ap->phy_11n) return "WIFI_4";  // 802.11n (Wi-Fi 4)
+            if (ap->phy_11g) return "WIFI_3";  // 802.11g (Wi-Fi 3)
+            if (ap->phy_11b) return "WIFI_1";  // 802.11b (Wi-Fi 1)
+        }
+        if (channel > 13 && channel <= 14) {
             return "WIFI_1"; // Channel 14 is DSSS only / 802.11b legacy (Japan TELEC)
         }
         if (auth == WIFI_AUTH_WEP) {
-            // WEP was supported on both 802.11b and 802.11g (up to 54 Mbps ERP-OFDM).
-            // 802.11n strictly prohibits WEP with High Throughput (HT) rates.
-            // On channels 1-13, 2.4 GHz WEP access points operate as 802.11g (Wi-Fi 3).
             return "WIFI_3"; // 802.11g (Wi-Fi 3)
         }
-        // WPA2 and WPA3 networks on 2.4GHz almost universally support 802.11n HT20
         return "WIFI_4"; // 802.11n (Wi-Fi 4)
     }
 };

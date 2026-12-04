@@ -60,8 +60,8 @@ static void IRAM_ATTR promiscuousRxCallback(void* buf, wifi_promiscuous_pkt_type
     if (frame_len == 0) frame_len = 60; // minimum fallback estimate
 
     uint32_t rate_kbps = 24000; // default 24 Mbps
-#if defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C5)
-    // ESP32-C5 (802.11ax / HE) rx_ctrl has rate & sig_len, but not legacy sig_mode/mcs/sgi bitfields
+#if defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32C6)
+    // ESP32-C5 / ESP32-C6 (802.11ax / HE) rx_ctrl has rate & sig_len, but not legacy sig_mode/mcs/sgi bitfields
     static const uint32_t legacy_rates[] = {
         1000, 2000, 5500, 11000, 6000, 9000, 12000, 18000, 24000, 36000, 48000, 54000
     };

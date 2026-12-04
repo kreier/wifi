@@ -225,6 +225,16 @@ export interface BleDevicePayload {
   category?: string;
   rssi: number;
   fingerprint?: string;
+  ble_ver?: string;
+  pdu?: string;
+  phy?: string;
+  plen?: number;
+  tx_power?: number;
+  svc?: string;
+  temp_c?: number;
+  humidity?: number;
+  battery?: number;
+  sensor?: string;
 }
 
 export interface ClassicBtDevicePayload {
@@ -237,11 +247,15 @@ export interface ClassicBtDevicePayload {
 
 export interface BluetoothPayload {
   scan_duration_ms?: number;
+  scan_mode?: string;
   ble_total_packets?: number;
   ble_total_macs?: number;
   ble_unique_devices?: number;
   ble_random_macs?: number;
   ble_public_macs?: number;
+  ble_4_count?: number;
+  ble_5_count?: number;
+  ble_sensors?: number;
   ble_categories?: {
     beacons?: number;
     smartphones?: number;
@@ -258,11 +272,15 @@ export interface BluetoothRecord {
   id?: number;
   station_id: string;
   timestamp: number;
+  scan_mode?: string | null;
   ble_total_packets: number;
   ble_total_macs: number;
   ble_unique_devices: number;
   ble_random_macs: number;
   ble_public_macs: number;
+  ble_4_count?: number;
+  ble_5_count?: number;
+  ble_sensors?: number;
   ble_beacons: number;
   ble_smartphones: number;
   ble_wearables: number;
@@ -271,6 +289,77 @@ export interface BluetoothRecord {
   classic_total: number;
   scan_duration_ms?: number | null;
   devices_json?: string | null;
+}
+
+export interface BleSensorReadingRecord {
+  id?: number;
+  station_id: string;
+  timestamp: number;
+  mac: string;
+  name?: string | null;
+  vendor?: string | null;
+  ble_ver?: string | null;
+  temp_c?: number | null;
+  humidity?: number | null;
+  battery?: number | null;
+  rssi?: number | null;
+}
+
+export interface I154NodePayload {
+  ch: number;
+  proto: string;
+  type: string;
+  pan: string;
+  src: string;
+  dst: string;
+  rssi: number;
+  lqi: number;
+  pkts: number;
+}
+
+export interface I154Payload {
+  scan_duration_ms?: number;
+  zigbee_count?: number;
+  thread_count?: number;
+  total_packets?: number;
+  channels?: number[];
+  nodes?: I154NodePayload[];
+}
+
+export interface MatterMdnsPayload {
+  service: string;
+  proto: string;
+  name: string;
+  host: string;
+  network_name?: string;
+  vendor?: string;
+}
+
+export interface I154LatestRecord {
+  station_id: string;
+  timestamp: number;
+  scan_duration_ms?: number | null;
+  zigbee_count: number;
+  thread_count: number;
+  total_packets: number;
+  channels_json: string;
+  nodes_json?: string | null;
+  matter_mdns_json?: string | null;
+}
+
+export interface Discovered154NodeRecord {
+  station_id: string;
+  node_key: string;
+  proto: string;
+  channel: number;
+  pan_id: string | null;
+  src: string | null;
+  dst: string | null;
+  frame_type: string | null;
+  rssi: number | null;
+  lqi: number | null;
+  total_packets: number;
+  last_seen: number;
 }
 
 export interface InactiveBluetoothRecord {
@@ -302,6 +391,8 @@ export interface TelemetryCyclePayload {
   diagnostics?: NetworkDiagnosticsPayload | NetworkDiagnosticsPayload[];
   channel_utilization?: ChannelUtilizationPayload[];
   bluetooth?: BluetoothPayload;
+  ieee802154?: I154Payload;
+  matter_mdns?: MatterMdnsPayload[];
 }
 
 export interface StationOverviewCacheRecord {
