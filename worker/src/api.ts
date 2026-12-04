@@ -335,11 +335,16 @@ export async function patchOverviewCacheOnTelemetry(
           const macUp = (d.address || "").trim().toUpperCase();
           if (macUp && (typeof d.temp_c === "number" || typeof d.humidity === "number" || typeof d.battery === "number")) {
             const prevS = latestSensMap.get(macUp);
+            const custName = prevS?.custom_name ?? null;
+            const resolvedName = (custName && custName.trim())
+              ? custName.trim()
+              : ((d.name && d.name.trim()) ? d.name.trim() : (prevS?.name ?? null));
             const rec: BleSensorReadingRecord = {
               station_id: stationId,
               timestamp: upd.timestamp,
               mac: macUp,
-              name: (d.name && d.name.trim()) ? d.name.trim() : (prevS?.name ?? null),
+              name: resolvedName,
+              custom_name: custName,
               vendor: d.vendor ?? prevS?.vendor ?? "Xiaomi/Qingping",
               ble_ver: d.ble_ver ?? prevS?.ble_ver ?? "BLE 4.x",
               temp_c: typeof d.temp_c === "number" ? d.temp_c : (prevS?.temp_c ?? null),

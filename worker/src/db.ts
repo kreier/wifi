@@ -71,6 +71,10 @@ export class Database {
         channel INTEGER NOT NULL, pan_id TEXT, src TEXT, dst TEXT, frame_type TEXT,
         rssi INTEGER, lqi INTEGER, total_packets INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL,
         PRIMARY KEY (station_id, node_key)
+      )`,
+      `CREATE TABLE IF NOT EXISTS station_ble_sensor_names (
+        station_id TEXT NOT NULL, mac TEXT NOT NULL, custom_name TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY (station_id, mac)
       )`
     ];
     for (const sql of stmts) {
@@ -130,7 +134,8 @@ export class Database {
       this.db.prepare("UPDATE station_latest_ble_sensors SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_802154_scans SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_latest_802154 SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE station_discovered_154_nodes SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
+      this.db.prepare("UPDATE station_discovered_154_nodes SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
+      this.db.prepare("UPDATE station_ble_sensor_names SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
     ];
     try {
       await this.db.batch(statements);
@@ -1068,13 +1073,64 @@ export class Database {
   async getLatestBleSensors(stationId: string): Promise<BleSensorReadingRecord[]> {
     try {
       const res = await this.db.prepare(`
-        SELECT * FROM station_latest_ble_sensors
-        WHERE station_id = ?
-        ORDER BY timestamp DESC
+        SELECT s.*, n.custom_name AS custom_name
+        FROM station_latest_ble_sensors s
+        LEFT JOIN station_ble_sensor_names n
+          ON n.station_id = s.station_id AND UPPER(n.mac) = UPPER(s.mac)
+        WHERE s.station_id = ?
+        ORDER BY s.timestamp DESC
       `).bind(stationId).all<BleSensorReadingRecord>();
-      return res.results || [];
+      return (res.results || []).map(r => ({
+        ...r,
+        name: (r.custom_name && r.custom_name.trim()) ? r.custom_name.trim() : r.name,
+        custom_name: r.custom_name ?? null
+      }));
     } catch {
-      return [];
+      try {
+        const res = await this.db.prepare(`
+          SELECT * FROM station_latest_ble_sensors
+          WHERE station_id = ?
+          ORDER BY timestamp DESC
+        `).bind(stationId).all<BleSensorReadingRecord>();
+        return res.results || [];
+      } catch {
+        return [];
+      }
+    }
+  }
+
+  async setBleSensorName(stationId: string, mac: string, customName: string): Promise<void> {
+    const normMac = mac.trim().toUpperCase();
+    const trimmed = customName.trim().slice(0, 64);
+    const now = Math.floor(Date.now() / 1000);
+    const run = async () => {
+      if (!trimmed) {
+        await this.db
+          .prepare("DELETE FROM station_ble_sensor_names WHERE station_id = ? AND UPPER(mac) = ?")
+          .bind(stationId, normMac)
+          .run();
+      } else {
+        await this.db
+          .prepare(`
+            INSERT INTO station_ble_sensor_names (station_id, mac, custom_name, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(station_id, mac) DO UPDATE SET
+              custom_name = excluded.custom_name,
+              updated_at = excluded.updated_at
+          `)
+          .bind(stationId, normMac, trimmed, now)
+          .run();
+      }
+    };
+    try {
+      await run();
+    } catch (err: any) {
+      if (String(err?.message || err || "").toLowerCase().includes("no such table")) {
+        await this.ensureC6Schema();
+        await run();
+      } else {
+        throw err;
+      }
     }
   }
 
@@ -1614,6 +1670,7 @@ export class Database {
       { table: "stations", avgBytes: 350, desc: "Fleet registered edge devices & tokens" },
       { table: "station_ble_sensor_readings", avgBytes: 110, desc: "BLE environmental sensor time-series (temp, humidity, battery)" },
       { table: "station_latest_ble_sensors", avgBytes: 110, desc: "Latest BLE environmental sensor snapshots" },
+      { table: "station_ble_sensor_names", avgBytes: 85, desc: "Custom friendly labels for BLE environmental sensors" },
       { table: "station_802154_scans", avgBytes: 280, desc: "IEEE 802.15.4 (Zigbee / Thread / Matter) channel scans" },
       { table: "station_latest_802154", avgBytes: 420, desc: "Latest IEEE 802.15.4 & Wi-Fi Matter/Thread snapshot" },
       { table: "station_discovered_154_nodes", avgBytes: 140, desc: "Discovered Zigbee & Thread/Matter 802.15.4 nodes" },
@@ -1854,6 +1911,7 @@ export class Database {
           this.db.prepare("DELETE FROM daily_30min_summaries WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_latest_ble_sensors WHERE station_id = ?").bind(stationId),
+          this.db.prepare("DELETE FROM station_ble_sensor_names WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_802154_scans WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_latest_802154 WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_discovered_154_nodes WHERE station_id = ?").bind(stationId),

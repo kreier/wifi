@@ -536,5 +536,35 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
     }
   }
 
+  // 10. Rename Environmental BLE Sensor per Station
+  if (subPath === "sensor/rename" && request.method === "POST") {
+    try {
+      const body = await request.json() as any;
+      const stationId = String(body.station_id || "").trim();
+      const mac = String(body.mac || "").trim().toUpperCase();
+      const customName = String(body.name ?? "").trim().slice(0, 64);
+
+      if (!stationId || !mac) {
+        return jsonResponse({ error: "Missing required station_id or mac" }, 400);
+      }
+
+      await db.setBleSensorName(stationId, mac, customName);
+      invalidateMemoryCache(stationId);
+      await db.invalidateOverviewCache(stationId);
+
+      return jsonResponse({
+        success: true,
+        station_id: stationId,
+        mac,
+        name: customName,
+        message: customName
+          ? `Sensor '${mac}' renamed to '${customName}'`
+          : `Custom name cleared for '${mac}'`
+      });
+    } catch (e: any) {
+      return jsonResponse({ error: e.message || "Failed to update sensor name" }, 500);
+    }
+  }
+
   return jsonResponse({ error: "Unknown admin endpoint" }, 404);
 }

@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.1] - 2026-12-04
+
+### Fixed & Improved
+- **BLE 4.x vs. BLE 5.x Classification & Payload Length on NimBLE / ESP32-C6 (`bluetooth_scanner.h`)**:
+  - Updated `BluetoothScanner` for Arduino-ESP32 `3.3.12` NimBLE hosts (`CONFIG_NIMBLE_ENABLED`, covering ESP32-C6, ESP32-C3, ESP32-S3) where `CONFIG_BLUEDROID_ENABLED` extended-scan APIs are inactive: classifies ecosystem BLE 5.x protocols (Apple Continuity/Nearby/Find My/AirPods/AirPlay/Handoff/Find My Accessory, Samsung SmartThings/Continuity/Beacon, Microsoft Windows CDP/Swift Pair, Google Fast Pair, Matter BLE `0xFFF6`) alongside extended/periodic/>31 B payloads as `BLE 5.x`, while keeping environmental sensors (`0xFE95` Xiaomi, `0xFDCD` Qingping, `0x181A` PVVX/ATC, `0xFCD2` BTHome), Apple `iBeacon`, and `0xFFE0` devices accurately classified as `BLE 4.x`.
+  - Enabled NimBLE controller duplicate filtering (`setDuplicateFilter(true)`) to prevent repeated `SCAN_RSP` packets from inflating reported payload lengths (`306B`–`527B`) during a scan window.
+- **Station Header Hardware Pill & Editable BLE Sensor Names (`frontend.ts`, `admin.ts`, `db.ts`, `api.ts`, `types.ts`, `0016_ble_sensor_names.sql`)**:
+  - Displayed each station's hardware target pill (e.g., `ESP32-C6`, `LILYGO T18`, `ESP32-C3`, `ESP32-S3`, `ESP32 DevKit`) right next to the firmware version pill in the dashboard header banner.
+  - Added D1 table `station_ble_sensor_names`, protected admin endpoint `POST /api/admin/sensor/rename`, and inline `✏️` rename modal on Environmental BLE Sensor cards (and propagated custom names to the Discovered Bluetooth Devices table).
+
+---
+
 ## [1.2.0] - 2026-12-04
 
 ### Added & Enhanced (ESP32-C6 Multi-Protocol Firmware, Wi-Fi 6, BLE 4/5 & Sensors, Zigbee & Thread/Matter)

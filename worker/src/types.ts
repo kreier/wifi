@@ -297,6 +297,7 @@ export interface BleSensorReadingRecord {
   timestamp: number;
   mac: string;
   name?: string | null;
+  custom_name?: string | null;
   vendor?: string | null;
   ble_ver?: string | null;
   temp_c?: number | null;

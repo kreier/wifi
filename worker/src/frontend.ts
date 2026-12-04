@@ -172,7 +172,8 @@ export function renderDashboardHtml(): string {
       font-weight: 700;
       display: flex;
       align-items: center;
-      gap: 0.6rem;
+      flex-wrap: wrap;
+      gap: 0.45rem;
     }
     .station-info p {
       color: var(--text-muted);
@@ -519,6 +520,18 @@ export function renderDashboardHtml(): string {
       color: var(--primary);
       border: 1px solid rgba(56, 189, 248, 0.35);
       margin-left: 0.5rem;
+      vertical-align: middle;
+    }
+    .hw-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.15rem 0.5rem;
+      border-radius: 9999px;
+      background: rgba(16, 185, 129, 0.14);
+      color: #10b981;
+      border: 1px solid rgba(16, 185, 129, 0.32);
+      margin-left: 0.4rem;
       vertical-align: middle;
     }
 
@@ -1011,7 +1024,7 @@ export function renderDashboardHtml(): string {
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.2.0</span>
+        <span class="brand-tag">v1.2.1</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1717,7 +1730,7 @@ export function renderDashboardHtml(): string {
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.2.0 Stable</span>
+          <span class="fw-badge">v1.2.1 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -2533,6 +2546,33 @@ export function renderDashboardHtml(): string {
     </div>
   </div>
 
+  <!-- Rename Environmental BLE Sensor Modal -->
+  <div id="renameSensorModal" class="modal-backdrop" onclick="onRenameSensorBackdropClick(event)">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 460px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🌡️ Rename Environmental Sensor</span>
+          <span id="renameSensorMacBadge" class="brand-tag" style="font-family: monospace;">--</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeRenameSensorModal()" title="Close dialog">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 0.9rem;">
+        <div class="admin-input-group">
+          <label for="renameSensorNameInput">Display Name</label>
+          <input type="text" id="renameSensorNameInput" maxlength="64" placeholder="e.g. Living Room, Desk, Server Rack" onkeydown="if(event.key==='Enter')submitRenameSensorModal()" />
+          <div style="font-size: 0.725rem; color: var(--text-muted); margin-top: 0.25rem;">
+            Leave blank to revert to the sensor's advertised Bluetooth name.
+          </div>
+        </div>
+        <div id="renameSensorError" style="display:none; padding:0.5rem 0.75rem; border-radius:0.35rem; background:rgba(239,68,68,0.15); border:1px solid var(--danger); color:var(--danger); font-size:0.8rem;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:0.5rem; margin-top:0.25rem;">
+          <button type="button" class="admin-btn secondary" onclick="closeRenameSensorModal()">Cancel</button>
+          <button type="button" id="renameSensorSaveBtn" class="admin-btn primary" onclick="submitRenameSensorModal()">Save Name</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <footer>
     <span>Host: <strong id="hostIndicator">Cloudflare Worker</strong></span>
     <span>|</span>
@@ -2546,7 +2586,7 @@ export function renderDashboardHtml(): string {
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.2.0)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.2.1)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -3534,7 +3574,7 @@ export function renderDashboardHtml(): string {
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile + "?v=1.2.0";
+        const fullManifestPath = basePath + manifestFile + "?v=1.2.1";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3546,7 +3586,7 @@ export function renderDashboardHtml(): string {
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file + "?v=1.2.0";
+          el.href = basePath + "firmware/" + file + "?v=1.2.1";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }
@@ -5224,6 +5264,19 @@ export function renderDashboardHtml(): string {
       '</div>';
     }
 
+    function formatBoardTypeBadge(raw) {
+      if (!raw) return "";
+      const key = String(raw).trim().toUpperCase();
+      if (key === "T18") return "LILYGO T18";
+      if (key === "T8") return "LILYGO T8";
+      if (key === "DEVKITV1" || key === "DEVKIT") return "ESP32 DevKit";
+      if (key === "C3SUPERMINI" || key === "ESP32C3") return "ESP32-C3";
+      if (key === "ESP32S3") return "ESP32-S3";
+      if (key === "ESP32C5") return "ESP32-C5";
+      if (key === "ESP32C6") return "ESP32-C6";
+      return String(raw).trim();
+    }
+
     async function loadStationDetails(stationId, forceRefresh) {
       try {
         const fetchUrl = API_BASE + "/api/station/" + encodeURIComponent(stationId);
@@ -5243,6 +5296,13 @@ export function renderDashboardHtml(): string {
           badge.className = "fw-badge";
           badge.textContent = "v" + st.firmware_version;
           titleEl.appendChild(badge);
+        }
+        if (st.board_type) {
+          const hwBadge = document.createElement("span");
+          hwBadge.className = "hw-badge";
+          hwBadge.textContent = formatBoardTypeBadge(st.board_type);
+          hwBadge.title = "Station Hardware: " + st.board_type;
+          titleEl.appendChild(hwBadge);
         }
         if (st.is_canary) {
           const canary = document.createElement("span");
@@ -7796,6 +7856,13 @@ export function renderDashboardHtml(): string {
       const classicList = Array.isArray(devices.classic_devices) ? devices.classic_devices : [];
       const totalDevs = bleList.length + classicList.length;
 
+      const sensorNameMap = {};
+      if (data && Array.isArray(data.latest_ble_sensors)) {
+        data.latest_ble_sensors.forEach(function(s) {
+          if (s && s.mac && s.name) sensorNameMap[String(s.mac).trim().toUpperCase()] = s.name;
+        });
+      }
+
       if (badgeEl) badgeEl.innerText = totalDevs + ' Devices';
 
       if (totalDevs === 0) {
@@ -7847,7 +7914,8 @@ export function renderDashboardHtml(): string {
           sensorLine = '<div style="font-size:0.75rem; color:#34d399; font-weight:600; margin-top:2px;">🌡️ ' + txt + '</div>';
         }
 
-        const nameDisplay = (d.name ? ('<strong>' + escapeHtml(d.name) + '</strong>') : '<span style="color:var(--text-muted); font-style:italic;">Payload Fingerprinted</span>') + extraTags + sensorLine;
+        const resolvedBleName = sensorNameMap[String(d.address || '').trim().toUpperCase()] || d.name;
+        const nameDisplay = (resolvedBleName ? ('<strong>' + escapeHtml(resolvedBleName) + '</strong>') : '<span style="color:var(--text-muted); font-style:italic;">Payload Fingerprinted</span>') + extraTags + sensorLine;
 
         rowsHtml += '<tr>' +
           '<td>' + verPill + '</td>' +
@@ -8154,6 +8222,92 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    let pendingRenameSensorMac = "";
+
+    function onEditBleSensorBtnClick(btn) {
+      const mac = btn.getAttribute("data-mac") || "";
+      const curName = btn.getAttribute("data-name") || "";
+      if (!mac || !currentStationId) return;
+      if (!getAdminToken()) {
+        openSettingsModal();
+        const loginErr = document.getElementById("adminLoginError");
+        if (loginErr) {
+          loginErr.innerText = "Please log in with administrator credentials to rename BLE sensors.";
+          loginErr.style.display = "block";
+        }
+        return;
+      }
+      pendingRenameSensorMac = mac;
+      const badge = document.getElementById("renameSensorMacBadge");
+      const inp = document.getElementById("renameSensorNameInput");
+      const errBox = document.getElementById("renameSensorError");
+      if (badge) badge.innerText = mac;
+      if (inp) inp.value = curName;
+      if (errBox) errBox.style.display = "none";
+      const modal = document.getElementById("renameSensorModal");
+      if (modal) {
+        modal.classList.add("open");
+        if (inp) setTimeout(function() { inp.focus(); inp.select(); }, 30);
+      }
+    }
+
+    function closeRenameSensorModal() {
+      const modal = document.getElementById("renameSensorModal");
+      if (modal) modal.classList.remove("open");
+      pendingRenameSensorMac = "";
+    }
+
+    function onRenameSensorBackdropClick(e) {
+      if (e.target && e.target.id === "renameSensorModal") closeRenameSensorModal();
+    }
+
+    async function submitRenameSensorModal() {
+      if (!currentStationId || !pendingRenameSensorMac) return;
+      const inp = document.getElementById("renameSensorNameInput");
+      const errBox = document.getElementById("renameSensorError");
+      const btn = document.getElementById("renameSensorSaveBtn");
+      const newName = inp ? inp.value.trim() : "";
+      if (errBox) errBox.style.display = "none";
+      if (btn) { btn.disabled = true; btn.innerText = "Saving..."; }
+      try {
+        const res = await fetch(API_BASE + "/api/admin/sensor/rename", {
+          method: "POST",
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({
+            station_id: currentStationId,
+            mac: pendingRenameSensorMac,
+            name: newName
+          })
+        });
+        const data = await res.json();
+        if (res.status === 401) {
+          clearAdminToken();
+          closeRenameSensorModal();
+          openSettingsModal();
+          const loginErr = document.getElementById("adminLoginError");
+          if (loginErr) {
+            loginErr.innerText = "Admin session expired. Please log in again.";
+            loginErr.style.display = "block";
+          }
+          return;
+        }
+        if (res.ok && data.success) {
+          closeRenameSensorModal();
+          loadStationDetails(currentStationId, true);
+        } else if (errBox) {
+          errBox.innerText = data.error || "Failed to rename sensor.";
+          errBox.style.display = "block";
+        }
+      } catch (err) {
+        if (errBox) {
+          errBox.innerText = "Failed to communicate with admin endpoint.";
+          errBox.style.display = "block";
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = "Save Name"; }
+      }
+    }
+
     function renderBleSensorsSection(data) {
       const sec = document.getElementById("bleSensorsSection");
       const cardsEl = document.getElementById("bleSensorsCards");
@@ -8173,6 +8327,7 @@ export function renderDashboardHtml(): string {
       let cardsHtml = "";
       latest.forEach(function(s) {
         const title = s.name ? escapeHtml(s.name) : escapeHtml(s.mac);
+        const editVal = escapeHtml(s.custom_name || s.name || "");
         const tempStr = (typeof s.temp_c === "number") ? s.temp_c.toFixed(1) + "°C" : "—";
         const humStr = (typeof s.humidity === "number") ? s.humidity.toFixed(1) + "%" : "—";
         const battStr = (typeof s.battery === "number") ? s.battery + "%" : "—";
@@ -8180,8 +8335,14 @@ export function renderDashboardHtml(): string {
           ? '<span class="pill" style="background:rgba(129,140,248,0.18);color:#818cf8;font-size:0.68rem;padding:1px 6px;">BLE 5.x</span>'
           : '<span class="pill" style="background:rgba(244,114,182,0.16);color:#f472b6;font-size:0.68rem;padding:1px 6px;">BLE 4.x</span>';
         cardsHtml += '<div class="metric-box" style="padding:0.85rem; text-align:left;">' +
-          '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">' +
-            '<div><strong style="font-size:0.95rem;">' + title + '</strong><div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">' + escapeHtml(s.mac) + '</div></div>' +
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.4rem;">' +
+            '<div style="min-width:0;">' +
+              '<div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;">' +
+                '<strong style="font-size:0.95rem;">' + title + '</strong>' +
+                '<button type="button" class="admin-btn secondary" style="padding:0.1rem 0.35rem; font-size:0.7rem; border-radius:0.3rem;" data-mac="' + escapeHtml(s.mac) + '" data-name="' + editVal + '" onclick="onEditBleSensorBtnClick(this)" title="Edit sensor name">✏️</button>' +
+              '</div>' +
+              '<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">' + escapeHtml(s.mac) + '</div>' +
+            '</div>' +
             verPill +
           '</div>' +
           '<div style="display:flex; gap:1rem; margin-top:0.55rem; align-items:baseline; flex-wrap:wrap;">' +
