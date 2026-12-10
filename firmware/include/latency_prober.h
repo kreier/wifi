@@ -46,9 +46,14 @@ public:
         Serial.printf("[Prober] Starting fresh connection test to '%s'...\n", netConfig.ssid);
 
         // 1. Force fresh association
-        WiFi.disconnect(true, true);
-        delay(100);
+        if (WiFi.getMode() != WIFI_MODE_NULL) {
+            WiFi.disconnect(true, true);
+            delay(100);
+        }
         WiFi.mode(WIFI_STA);
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+        WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
+#endif
 
         uint32_t tStart = millis();
         if (strlen(netConfig.password) > 0) {

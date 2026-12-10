@@ -353,7 +353,7 @@ export class Database {
             s.quality ?? null,
             s.encryption ?? null,
             s.phy_mode ?? null,
-            s.band ?? "2.4 GHz",
+            s.band ?? (s.channel && s.channel > 14 ? "5 GHz" : "2.4 GHz"),
             timestamp
           )
       );

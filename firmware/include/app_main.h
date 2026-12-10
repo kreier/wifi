@@ -23,7 +23,7 @@
 
 class AppMain {
 public:
-    AppMain() : _led(5), _portal(_configMgr, _led), _lastDailyCheckEpoch(0),
+    AppMain() : _led(-1), _portal(_configMgr, _led), _lastDailyCheckEpoch(0),
                 _lastOtaCheckEpoch(0), _lastActiveBleEpoch(0) {}
 
     void applyLedProfile() {
@@ -54,6 +54,9 @@ public:
                       _config.hw.status_led_pin, _config.hw.rgb_led_pin, _config.hw.battery_pin);
         Serial.printf(" Power Bank Keep-Alive: %s\n", _config.powerbank_keepalive ? "ENABLED (120ms Wi-Fi/20s)" : "DISABLED");
         Serial.printf(" Backup Internet: %s (SSID: %s)\n", _config.backup_enabled ? "ENABLED" : "DISABLED", _config.backup_ssid);
+#if defined(BOARD_HAS_PSRAM)
+        Serial.printf(" PSRAM: %s (%u KB free)\n", psramFound() ? "ENABLED" : "NONE", (unsigned)(ESP.getFreePsram() / 1024));
+#endif
         Serial.println(F("========================================"));
 
         // If not configured, launch captive portal immediately
@@ -107,7 +110,7 @@ public:
             return;
         }
 
-        // 3. Promiscuous 13-channel congestion survey (Task 3)
+        // 3. Promiscuous channel congestion survey (Task 3)
         // On battery/power bank: every 30 minutes with 800ms dwell; Powered: every 2 minutes with 2000ms dwell
         bool shouldScanChannels = onBattery ? is30mBoundary : true;
         std::vector<ChannelUtilizationItem> chanResults;
@@ -123,7 +126,7 @@ public:
             }
             accumulateChannels(chanResults);
         } else {
-            Serial.println(F("[Main] Skipping 13-channel survey to conserve battery (30-min cadence)."));
+            Serial.println(F("[Main] Skipping channel congestion survey to conserve battery (30-min cadence)."));
         }
 
         // 4. Wi-Fi scan survey (Task 1)
@@ -170,14 +173,17 @@ public:
         }
 #endif
 
-        // If in powered mode and not yet at 10-minute boundary, enter light sleep now
+        // If in powered mode and not yet at 10-minute boundary, wait without hardware sleep
+        // so Native USB CDC stays connected and externally powered boards never stall in light sleep.
         if (!onBattery && !is10mBoundary) {
             uint32_t elapsedMs = millis() - cycleStartMs;
             uint32_t sleepMs = 10000;
             if (elapsedMs < (targetIntervalSec * 1000)) {
                 sleepMs = (targetIntervalSec * 1000) - elapsedMs;
             }
-            enterLightSleep(sleepMs);
+            if (enterLightSleep(sleepMs, false)) {
+                handleBootWakePortal();
+            }
             return;
         }
 
@@ -382,23 +388,19 @@ public:
             sleepMs = (targetIntervalSec * 1000) - elapsedMs;
         }
 
-        enterLightSleep(sleepMs);
-
-        // Check wake up cause
-#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
-        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
-#else
-        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
-#endif
-            Serial.println(F("[Main] Woken up by BOOT button!"));
-            if (checkBootButtonHold(2500)) {
-                Serial.println(F("[Main] BOOT button held! Launching captive portal..."));
-                openSetupPortal(60);
-            }
+        if (enterLightSleep(sleepMs, onBattery)) {
+            handleBootWakePortal();
         }
     }
 
 private:
+    void handleBootWakePortal() {
+        Serial.println(F("[Main] Woken up by BOOT button!"));
+        if (checkBootButtonHold(2500)) {
+            Serial.println(F("[Main] BOOT button held! Launching captive portal..."));
+            openSetupPortal(60);
+        }
+    }
     void openSetupPortal(uint32_t timeoutSec, bool registerAfter = true) {
         _led.setColor(40, 18, 0);
         _portal.startPortal(_config, timeoutSec);
@@ -410,12 +412,15 @@ private:
         }
     }
 
+    template <typename Vec>
+    static void releaseVector(Vec &v) {
+        Vec().swap(v);
+    }
+
     void clearRamAccumulators() {
-        _ramSurvey.clear();
-        _ramSurvey.shrink_to_fit();
+        releaseVector(_ramSurvey);
         _ramScanDurationMs = 0;
-        _ramChan.clear();
-        _ramChan.shrink_to_fit();
+        releaseVector(_ramChan);
         _ramBt = BluetoothScanResult();
 #if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)
         _ram154 = I154CycleTelemetry();
@@ -437,8 +442,24 @@ private:
                     break;
                 }
             }
-            if (!found && _ramSurvey.size() < 60) {
-                _ramSurvey.push_back(item);
+            if (!found && _ramSurvey.size() < 75) {
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                if (item.channel <= 14) {
+                    size_t count2g = 0;
+                    for (const auto &s : _ramSurvey) {
+                        if (s.channel <= 14) count2g++;
+                    }
+                    if (count2g < 50) {
+                        _ramSurvey.push_back(item);
+                    }
+                } else {
+                    _ramSurvey.push_back(item);
+                }
+#else
+                if (_ramSurvey.size() < 60) {
+                    _ramSurvey.push_back(item);
+                }
+#endif
             }
         }
     }
@@ -579,45 +600,9 @@ private:
                 return false;
             }
 
-            // Check for OTA firmware updates (check every 1 hour or on initial boot)
-            if (_lastOtaCheckEpoch == 0 || (currentEpoch >= _lastOtaCheckEpoch + 3600)) {
-                _lastOtaCheckEpoch = currentEpoch;
-                bool updating = OtaManager::checkForUpdate(_config.worker_url, _config.station_id,
-                                                           FIRMWARE_VERSION, _config.hw,
-                                                           &_config.is_canary, &_configMgr);
-                if (updating) return false;
-            }
-
             String token = _configMgr.getDeviceToken();
 
-            // 1. Submit un-transmitted 30-minute channel utilization history first
-            ChannelHistory::instance().calibrateTimestamps(currentEpoch);
-            ChannelHistory::instance().submitPendingHistory(_config.worker_url, token, _config.station_id);
-
-            // 2. If there is pending data from past offline cycles, upload all backlog in chunks of 12
-            if (SpoolManager::hasPendingData()) {
-                Serial.printf("[Main] Found %u pending offline records in flash spool. Uploading backlog in chunks...\n",
-                              (unsigned)SpoolManager::getRecordCount());
-                while (SpoolManager::hasPendingData()) {
-                    uint32_t nextOffset = 0;
-                    uint32_t batchCount = 0;
-                    String spooledBatch = SpoolManager::readNextBatchJson(_config.station_id, 12, nextOffset, batchCount);
-                    if (batchCount == 0 || spooledBatch.length() <= 2) break;
-
-                    Serial.printf("[Main] Uploading backlog chunk (%u records, remaining: %u)...\n",
-                                  (unsigned)batchCount, (unsigned)SpoolManager::getRecordCount());
-                    if (ApiClient::uploadTelemetry(_config.worker_url, token, spooledBatch)) {
-                        SpoolManager::confirmBatchUploaded(nextOffset, batchCount);
-                        Serial.printf("[Main] Chunk of %u records uploaded successfully.\n", (unsigned)batchCount);
-                        delay(50);
-                    } else {
-                        Serial.println(F("[Main] Backlog chunk upload failed; will retry remaining data on next cycle."));
-                        break;
-                    }
-                }
-            }
-
-            // 3. Transmit current cycle directly from RAM in compact chunks to prevent TLS heap exhaustion
+            // 1. Transmit current cycle first, freeing each heavy vector immediately to maximize contiguous heap
             TelemetryResponseFlags respFlags;
             bool ok = false;
             {
@@ -630,18 +615,31 @@ private:
                 ApiClient::uploadTelemetry(_config.worker_url, token, p);
             };
             if (ok) {
+                releaseVector(cycle.measurements);
+                releaseVector(cycle.channel_utilization);
+                releaseVector(cycle.bluetooth.ble_devices);
+                releaseVector(cycle.bluetooth.classic_devices);
+
                 ChannelHistory::instance().markSlotTransmitted(currentEpoch);
-                if (!cycle.survey.empty()) uploadPart(true, false, false);
-                if (cycle.has_diagnostics && !cycle.diagnostics.empty()) uploadPart(false, true, false);
+                if (!cycle.survey.empty()) {
+                    uploadPart(true, false, false);
+                    releaseVector(cycle.survey);
+                }
+                if (cycle.has_diagnostics && !cycle.diagnostics.empty()) {
+                    uploadPart(false, true, false);
+                    releaseVector(cycle.diagnostics);
+                }
 #if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)
                 bool hasRadio154 = cycle.has_ieee802154 || !cycle.matter_mdns.empty();
 #else
                 bool hasRadio154 = !cycle.matter_mdns.empty();
 #endif
-                if (hasRadio154) uploadPart(false, false, true);
+                if (hasRadio154) {
+                    uploadPart(false, false, true);
+                }
                 Serial.printf("[Main] Telemetry uploaded directly from RAM via '%s'.\n", apName);
 
-                // 4. Encrypted Remote Config Sync (piggybacked on telemetry response)
+                // 2. Encrypted Remote Config Sync (piggybacked on telemetry response)
                 if (respFlags.config_changed) {
                     int appliedVer = 0;
                     if (ApiClient::fetchPendingConfig(_config.worker_url, token, _config, _configMgr, appliedVer)) {
@@ -653,6 +651,45 @@ private:
                     if (ApiClient::reportStationConfig(_config.worker_url, token, _config, "report", 0)) {
                         _configDirtyToReport = false;
                     }
+                }
+
+                // 3. Submit un-transmitted 30-minute channel utilization history & flash spool backlog (after RAM vectors freed)
+                ChannelHistory::instance().calibrateTimestamps(currentEpoch);
+                ChannelHistory::instance().submitPendingHistory(_config.worker_url, token, _config.station_id);
+
+                if (SpoolManager::hasPendingData()) {
+                    Serial.printf("[Main] Found %u pending offline records in flash spool. Uploading backlog in chunks...\n",
+                                  (unsigned)SpoolManager::getRecordCount());
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                    const size_t batchLimit = 3;
+#else
+                    const size_t batchLimit = 8;
+#endif
+                    while (SpoolManager::hasPendingData()) {
+                        uint32_t nextOffset = 0;
+                        uint32_t batchCount = 0;
+                        String spooledBatch = SpoolManager::readNextBatchJson(_config.station_id, batchLimit, nextOffset, batchCount);
+                        if (batchCount == 0 || spooledBatch.length() <= 2) break;
+
+                        Serial.printf("[Main] Uploading backlog chunk (%u records, remaining: %u)...\n",
+                                      (unsigned)batchCount, (unsigned)SpoolManager::getRecordCount());
+                        if (ApiClient::uploadTelemetry(_config.worker_url, token, spooledBatch)) {
+                            SpoolManager::confirmBatchUploaded(nextOffset, batchCount);
+                            Serial.printf("[Main] Chunk of %u records uploaded successfully.\n", (unsigned)batchCount);
+                            delay(50);
+                        } else {
+                            Serial.println(F("[Main] Backlog chunk upload failed; will retry remaining data on next cycle."));
+                            break;
+                        }
+                    }
+                }
+
+                // 4. Check for OTA firmware updates once telemetry heap is freed
+                if (_lastOtaCheckEpoch == 0 || (currentEpoch >= _lastOtaCheckEpoch + 3600)) {
+                    _lastOtaCheckEpoch = currentEpoch;
+                    OtaManager::checkForUpdate(_config.worker_url, _config.station_id,
+                                               FIRMWARE_VERSION, _config.hw,
+                                               &_config.is_canary, &_configMgr);
                 }
             } else {
                 Serial.printf("[Main] Upload failed via '%s' (freeHeap=%u, maxAlloc=%u).\n",
@@ -968,9 +1005,14 @@ private:
     }
 
     bool connectWifiSpecific(const char *ssid, const char *pass, uint32_t timeoutMs = 15000) {
-        WiFi.disconnect(true);
-        delay(100);
+        if (WiFi.getMode() != WIFI_MODE_NULL) {
+            WiFi.disconnect(true);
+            delay(100);
+        }
         WiFi.mode(WIFI_STA);
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+        WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
+#endif
 
         Serial.printf("[Main] Connecting to Wi-Fi '%s'...\n", ssid);
         if (pass && strlen(pass) > 0) {
@@ -1004,15 +1046,36 @@ private:
         return false;
     }
 
-    void enterLightSleep(uint32_t sleepDurationMs) {
+    bool enterLightSleep(uint32_t sleepDurationMs, bool useHardwareSleep) {
+        if (WiFi.getMode() != WIFI_MODE_NULL) {
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+        }
+        _led.setOff();
+
+        if (!useHardwareSleep) {
+            Serial.printf("[Main] Powered wait for %u seconds (Light Sleep disabled on USB/AC)...\n",
+                          (unsigned)(sleepDurationMs / 1000));
+            Serial.flush();
+            uint32_t waitStart = millis();
+            while (millis() - waitStart < sleepDurationMs) {
+                if (digitalRead(BOOT_BUTTON_PIN) == LOW) {
+                    return true;
+                }
+                delay(50);
+            }
+            return false;
+        }
+
         Serial.printf("[Main] Entering Light Sleep for %u seconds (Power Bank Keep-Alive: %s)...\n",
                       (unsigned)(sleepDurationMs / 1000),
                       _config.powerbank_keepalive ? "ENABLED (120ms Wi-Fi burst / 20s)" : "DISABLED");
         Serial.flush();
 
-        WiFi.disconnect(true);
-        WiFi.mode(WIFI_OFF);
-        _led.setOff();
+#if defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5)
+        // Keep CPU domain powered on ESP32-C5 to avoid ECO3 SW retention / PSRAM halfsleep wake hangs
+        esp_sleep_pd_config(ESP_PD_DOMAIN_CPU, ESP_PD_OPTION_ON);
+#endif
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
         gpio_wakeup_enable((gpio_num_t)BOOT_BUTTON_PIN, GPIO_INTR_LOW_LEVEL);
@@ -1021,10 +1084,16 @@ private:
         esp_sleep_enable_ext0_wakeup((gpio_num_t)BOOT_BUTTON_PIN, 0);
 #endif
 
+        bool wokeByBoot = false;
         if (!_config.powerbank_keepalive) {
             uint64_t sleepUs = ((uint64_t)sleepDurationMs) * 1000ULL;
             esp_sleep_enable_timer_wakeup(sleepUs);
             esp_light_sleep_start();
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
+            wokeByBoot = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO);
+#else
+            wokeByBoot = (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0);
+#endif
         } else {
             uint32_t remainingMs = sleepDurationMs;
             const uint32_t INTERVAL_SLEEP_MS = 20000; // 20 seconds (energy-optimized keep-alive pulse)
@@ -1046,10 +1115,12 @@ private:
                 // If woken up by BOOT button, exit sleep immediately
 #if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
                 if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+                    wokeByBoot = true;
                     break;
                 }
 #else
                 if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+                    wokeByBoot = true;
                     break;
                 }
 #endif
@@ -1087,12 +1158,14 @@ private:
 
                 // If BOOT button is pressed during pulse, break immediately
                 if (digitalRead(BOOT_BUTTON_PIN) == LOW) {
+                    wokeByBoot = true;
                     break;
                 }
             }
         }
 
         Serial.println(F("[Main] Woke up from Light Sleep."));
+        return wokeByBoot;
     }
 
     AppConfigManager _configMgr;

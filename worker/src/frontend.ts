@@ -1024,7 +1024,7 @@ export function renderDashboardHtml(): string {
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.2.2</span>
+        <span class="brand-tag">v1.3.0</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1155,15 +1155,19 @@ export function renderDashboardHtml(): string {
               <button id="btnTf168" class="timeframe-btn" onclick="setChannelTimeframe(168)">7d</button>
             </div>
           </div>
-          <span style="font-size: 0.8rem; color: var(--text-muted);">Measured across all 13 channels with Wi-Fi spectrum scan duration</span>
+          <span id="channelSectionSubtitle" style="font-size: 0.8rem; color: var(--text-muted);">Measured across all 13 channels with Wi-Fi spectrum scan duration</span>
         </div>
         <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
           <div style="display: flex; align-items: center; gap: 0.4rem;">
             <label for="channelViewSelect" style="font-size: 0.8rem; color: var(--text-muted); font-weight: 500;">Channel View:</label>
             <select id="channelViewSelect" onchange="onChannelViewChange(this.value)">
               <option value="combined">All Channels Combined</option>
-              <option value="non_overlapping">Channels 1, 6, 11 (Non-Overlapping)</option>
-              <option value="all_individual">All Channels Individual (1–13)</option>
+              <option value="band_2g">2.4 GHz Combined (Ch 1–13)</option>
+              <option value="band_5g" id="optChannelBand5g" style="display:none;">5 GHz Combined (Ch 36–165)</option>
+              <option value="non_overlapping">Channels 1, 6, 11 (2.4 GHz Non-Overlapping)</option>
+              <option value="5g_non_dfs" id="optChannel5gNonDfs" style="display:none;">5 GHz Non-DFS (36–48, 149–165)</option>
+              <option value="all_individual">2.4 GHz Individual (1–13)</option>
+              <option value="all_5g_individual" id="optChannel5gIndiv" style="display:none;">5 GHz Individual (36–165)</option>
             </select>
           </div>
           <label style="display: flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--text-muted); cursor: pointer; user-select: none;">
@@ -1205,7 +1209,7 @@ export function renderDashboardHtml(): string {
       <div style="margin-top: 1rem; border-top: 1px solid var(--card-border); padding-top: 0.85rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleChannelTable()">
           <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Latest Channel Breakdown Table (13 Channels)</span>
+            <span id="channelTableTitle" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Latest Channel Breakdown Table (13 Channels)</span>
             <span style="font-size: 0.72rem; color: var(--text-muted);">(Airtime %, Frames, Transmitters, RSSI Histogram)</span>
           </div>
           <span id="channelTableExpandIcon" style="font-size: 0.8rem; color: var(--text-muted);">▼</span>
@@ -1235,8 +1239,8 @@ export function renderDashboardHtml(): string {
       <div style="margin-top: 0.85rem; border-top: 1px solid var(--card-border); padding-top: 0.85rem;">
         <div style="display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;" onclick="toggleChannelHeatmap()">
           <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-            <span style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">24-Hour Spectrum &amp; BLE Heatmap (13 Channels + BLE)</span>
-            <span style="font-size: 0.72rem; color: var(--text-muted);">(48 &times; 30-min Intervals, 13 Wi-Fi Channels + Unique BLE Devices)</span>
+            <span id="channelHeatmapTitle" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">24-Hour Spectrum &amp; BLE Heatmap (13 Channels + BLE)</span>
+            <span id="channelHeatmapSub" style="font-size: 0.72rem; color: var(--text-muted);">(48 &times; 30-min Intervals, 13 Wi-Fi Channels + Unique BLE Devices)</span>
           </div>
           <div style="display: flex; align-items: center; gap: 0.75rem;">
             <div style="display: flex; align-items: center; gap: 0.35rem;" onclick="event.stopPropagation()">
@@ -1319,6 +1323,16 @@ export function renderDashboardHtml(): string {
             </div>
             <div id="weeklyWifiHoverInfo" style="color: var(--text-muted); font-family: monospace; font-size: 0.75rem; min-height: 1.4rem; line-height: 1.4; margin-bottom: 0.4rem;">Hover over a cell to inspect Wi-Fi metrics</div>
             <div id="weeklyWifiHeatmapContainer" style="min-width: 760px; padding: 4px 12px 10px 4px;"></div>
+          </div>
+
+          <!-- 1b. 5 GHz Wi-Fi Band Historical Matrix (shown when 5 GHz channel data exists) -->
+          <div id="weeklyWifi5gSection" style="display:none; margin-bottom: 1.25rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.35rem; flex-wrap:wrap; gap:0.4rem;">
+              <span id="weeklyWifi5gTitle" style="font-size:0.78rem; font-weight:700; color:#a78bfa; text-transform:uppercase; letter-spacing:0.5px;">5 GHz Wi-Fi Band (Peak Airtime %)</span>
+              <span id="weeklyWifi5gSub" style="font-size:0.72rem; color:var(--text-muted);">7-Day peak 5 GHz channel airtime per 30-min window</span>
+            </div>
+            <div id="weeklyWifi5gHoverInfo" style="color: var(--text-muted); font-family: monospace; font-size: 0.75rem; min-height: 1.4rem; line-height: 1.4; margin-bottom: 0.4rem;">Hover over a cell to inspect 5 GHz metrics</div>
+            <div id="weeklyWifi5gHeatmapContainer" style="min-width: 760px; padding: 4px 12px 10px 4px;"></div>
           </div>
 
           <!-- 2. Bluetooth Historical Matrix -->
@@ -1664,6 +1678,14 @@ export function renderDashboardHtml(): string {
         <span id="surveyCollapseIcon" style="font-size: 0.85rem; color: var(--text-muted); padding: 0.2rem 0.5rem;">▶</span>
       </div>
       <div id="surveyTableDrawer" style="display: none; margin-top: 1rem;">
+        <div id="surveyBandFilterBar" style="display: none; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
+          <span style="font-size: 0.775rem; color: var(--text-muted);" id="surveyBandStatsText"></span>
+          <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);">
+            <button id="btnSurveyBandAll" class="timeframe-btn active" onclick="setSurveyBandFilter('all')">All Bands</button>
+            <button id="btnSurveyBand2g" class="timeframe-btn" onclick="setSurveyBandFilter('2.4')">2.4 GHz</button>
+            <button id="btnSurveyBand5g" class="timeframe-btn" onclick="setSurveyBandFilter('5')">5 GHz</button>
+          </div>
+        </div>
         <table>
           <thead>
             <tr>
@@ -1731,7 +1753,7 @@ export function renderDashboardHtml(): string {
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.2.1 Stable</span>
+          <span class="fw-badge">v1.3.0 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -2587,7 +2609,7 @@ export function renderDashboardHtml(): string {
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.2.2)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.3.0)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -3497,7 +3519,7 @@ export function renderDashboardHtml(): string {
         fwFile: "firmware-c5.bin",
         partFile: "partitions-c5.bin",
         bootFile: "bootloader-c5.bin",
-        bootOffset: "0x0",
+        bootOffset: "0x2000",
         mergedFile: "firmware-esp32c5-merged.bin"
       },
       c6: {
@@ -3575,7 +3597,7 @@ export function renderDashboardHtml(): string {
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile + "?v=1.2.1";
+        const fullManifestPath = basePath + manifestFile + "?v=1.3.0";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3587,7 +3609,7 @@ export function renderDashboardHtml(): string {
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file + "?v=1.2.1";
+          el.href = basePath + "firmware/" + file + "?v=1.3.0";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }
@@ -5381,7 +5403,7 @@ export function renderDashboardHtml(): string {
                   <div>
                     <div class="card-title">\${escapeHtml(net.ssid)}</div>
                     <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">
-                      BSSID: \${escapeHtml(net.bssid || "N/A")} | Ch \${net.channel || "?"}
+                      BSSID: \${escapeHtml(net.bssid || "N/A")} | Ch \${net.channel || "?"}\${net.channel ? (net.channel > 14 ? ' <span style="background:rgba(167,139,250,0.16);color:#a78bfa;padding:1px 5px;border-radius:4px;font-size:0.68rem;font-weight:600;">5 GHz</span>' : ' <span style="background:rgba(56,189,248,0.12);color:#38bdf8;padding:1px 5px;border-radius:4px;font-size:0.68rem;font-weight:600;">2.4 GHz</span>') : ''}
                     </div>
                     <div style="font-size:0.74rem; color:\${lastSeenColor}; margin-top:2px;" title="\${escapeHtml(netLastSeenExact)}">
                       Last seen: \${escapeHtml(netLastSeenText)}
@@ -5438,79 +5460,10 @@ export function renderDashboardHtml(): string {
           renderDiagnosticsSection(data.diagnostics, data.latest_measurements);
 
           // 4. Render Spectrum Survey Table
-        const tbody = document.getElementById("surveyTableBody");
-        tbody.innerHTML = "";
-        const rawSurveys = data.latest_survey || [];
-        const surveys = rawSurveys.map(s => ({
-          ...s,
-          bssid: s.bssid ? s.bssid.trim().toUpperCase() : ""
-        }));
-        const activeBssids = new Set(surveys.map(s => s.bssid).filter(Boolean));
-        const seenInactive = new Set();
-        const inactive = (data.inactive_survey || [])
-          .map(s => ({
-            ...s,
-            bssid: s.bssid ? s.bssid.trim().toUpperCase() : ""
-          }))
-          .filter(s => {
-            if (!s.bssid) return false;
-            if (activeBssids.has(s.bssid)) return false;
-            if (seenInactive.has(s.bssid)) return false;
-            seenInactive.add(s.bssid);
-            return true;
-          });
-        const totalAps = surveys.length + inactive.length;
-
-        if (inactive.length > 0) {
-          document.getElementById("surveyCountBadge").innerText = surveys.length + "/" + totalAps + " APs Detected";
-        } else {
-          document.getElementById("surveyCountBadge").innerText = surveys.length + " APs Detected";
-        }
-
-        const genEl = document.getElementById("surveyGenSummary");
-        if (genEl) {
-          let w6 = 0, w4 = 0, wLeg = 0;
-          surveys.forEach(function(s) {
-            const pm = (s.phy_mode || "").toUpperCase();
-            if (pm === "WIFI_6" || pm.includes("AX")) w6++;
-            else if (pm === "WIFI_4" || pm.includes("11N")) w4++;
-            else wLeg++;
-          });
-          genEl.innerHTML = surveys.length > 0
-            ? ('<span style="color:#10b981;font-weight:600;">Wi-Fi 6: ' + w6 + '</span> &bull; <span style="color:#38bdf8;">Wi-Fi 4: ' + w4 + '</span> &bull; Legacy: ' + wLeg)
-            : "";
-        }
-
-        if (surveys.length > 0) {
-          surveys.forEach(s => {
-            const tr = document.createElement("tr");
-            const rssi = s.rssi || -100;
-            const q = s.quality || 0;
-            const barColor = rssi >= -65 ? "#10b981" : (rssi >= -80 ? "#f59e0b" : "#ef4444");
-
-            tr.innerHTML = \`
-              <td style="font-weight: 600;">\${s.ssid}</td>
-              <td style="font-family: monospace; font-size: 0.8rem; color: var(--text-muted);">\${s.bssid || "N/A"}</td>
-              <td>
-                <div class="rssi-bar-wrap">
-                  <div class="rssi-bar"><div class="rssi-fill" style="width: \${q}%; background: \${barColor};"></div></div>
-                  <span>\${rssi} dBm</span>
-                </div>
-              </td>
-              <td>\${q}%</td>
-              <td>Ch \${s.channel || "?"}</td>
-              <td>\${formatPhyModeBadge(s.phy_mode)}</td>
-              <td>\${s.encryption || 'Open'}</td>
-              <td><span style="display: inline-flex; align-items: center; gap: 4px; color: #10b981; font-weight: 600; font-size: 0.75rem;"><span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981;"></span>Active</span></td>
-            \`;
-            tbody.appendChild(tr);
-          });
-        } else {
-          tbody.innerHTML = "<tr><td colspan='8' style='text-align: center; color: var(--text-muted); padding: 2rem;'>No surrounding APs scanned yet.</td></tr>";
-        }
+        currentStationData = data;
+        renderSurveyTable();
 
         // 3b. Render Previously Detected Networks (Inactive)
-        currentStationData = data;
         renderInactiveTable();
 
         // 4. Update Network Selector & Trend Charts
@@ -5588,16 +5541,140 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    let currentSurveyBandFilter = "all"; // 'all', '2.4', '5'
+
+    function setSurveyBandFilter(band) {
+      currentSurveyBandFilter = band || "all";
+      const bAll = document.getElementById("btnSurveyBandAll");
+      const b2g = document.getElementById("btnSurveyBand2g");
+      const b5g = document.getElementById("btnSurveyBand5g");
+      if (bAll) bAll.classList.toggle("active", currentSurveyBandFilter === "all");
+      if (b2g) b2g.classList.toggle("active", currentSurveyBandFilter === "2.4");
+      if (b5g) b5g.classList.toggle("active", currentSurveyBandFilter === "5");
+      renderSurveyTable();
+    }
+
+    function formatBandPill(channel, band) {
+      const is5 = (channel && Number(channel) > 14) || (band && String(band).indexOf("5") >= 0);
+      if (!channel && !band) return "";
+      return is5
+        ? '<span style="background:rgba(167,139,250,0.16);color:#a78bfa;padding:1px 5px;border-radius:4px;font-size:0.68rem;font-weight:600;margin-left:4px;">5 GHz</span>'
+        : '<span style="background:rgba(56,189,248,0.12);color:#38bdf8;padding:1px 5px;border-radius:4px;font-size:0.68rem;font-weight:600;margin-left:4px;">2.4 GHz</span>';
+    }
+
+    function renderSurveyTable() {
+      if (!currentStationData) return;
+      const tbody = document.getElementById("surveyTableBody");
+      if (!tbody) return;
+      tbody.innerHTML = "";
+      const rawSurveys = currentStationData.latest_survey || [];
+      const surveys = rawSurveys.map(s => ({
+        ...s,
+        bssid: s.bssid ? s.bssid.trim().toUpperCase() : ""
+      }));
+      const activeBssids = new Set(surveys.map(s => s.bssid).filter(Boolean));
+      const seenInactive = new Set();
+      const inactive = (currentStationData.inactive_survey || [])
+        .map(s => ({
+          ...s,
+          bssid: s.bssid ? s.bssid.trim().toUpperCase() : ""
+        }))
+        .filter(s => {
+          if (!s.bssid) return false;
+          if (activeBssids.has(s.bssid)) return false;
+          if (seenInactive.has(s.bssid)) return false;
+          seenInactive.add(s.bssid);
+          return true;
+        });
+      const totalAps = surveys.length + inactive.length;
+
+      const countBadge = document.getElementById("surveyCountBadge");
+      if (countBadge) {
+        countBadge.innerText = inactive.length > 0
+          ? (surveys.length + "/" + totalAps + " APs Detected")
+          : (surveys.length + " APs Detected");
+      }
+
+      let count2g = 0, count5g = 0;
+      let w6 = 0, w5 = 0, w4 = 0, wLeg = 0;
+      surveys.forEach(function(s) {
+        const is5 = (s.channel && Number(s.channel) > 14) || (s.band && String(s.band).indexOf("5") >= 0);
+        if (is5) count5g++; else count2g++;
+        const pm = (s.phy_mode || "").toUpperCase();
+        if (pm === "WIFI_6" || pm.includes("AX")) w6++;
+        else if (pm === "WIFI_5" || pm.includes("AC")) w5++;
+        else if (pm === "WIFI_4" || pm.includes("11N")) w4++;
+        else wLeg++;
+      });
+
+      const genEl = document.getElementById("surveyGenSummary");
+      if (genEl) {
+        if (surveys.length > 0) {
+          let html = (count5g > 0 ? '<span style="color:#38bdf8;">2.4G: ' + count2g + '</span> &bull; <span style="color:#a78bfa;font-weight:600;">5G: ' + count5g + '</span> &bull; ' : '') +
+            '<span style="color:#10b981;font-weight:600;">Wi-Fi 6: ' + w6 + '</span>';
+          if (w5 > 0) html += ' &bull; <span style="color:#818cf8;font-weight:600;">Wi-Fi 5: ' + w5 + '</span>';
+          html += ' &bull; <span style="color:#38bdf8;">Wi-Fi 4: ' + w4 + '</span> &bull; Legacy: ' + wLeg;
+          genEl.innerHTML = html;
+        } else {
+          genEl.innerHTML = "";
+        }
+      }
+
+      const filterBar = document.getElementById("surveyBandFilterBar");
+      const statsText = document.getElementById("surveyBandStatsText");
+      if (filterBar) {
+        filterBar.style.display = (count5g > 0) ? "flex" : "none";
+        if (count5g === 0) currentSurveyBandFilter = "all";
+        if (statsText) {
+          statsText.innerText = "Showing " + (currentSurveyBandFilter === "all" ? ("all " + surveys.length) : (currentSurveyBandFilter === "5" ? (count5g + " (5 GHz)") : (count2g + " (2.4 GHz)"))) + " detected APs";
+        }
+      }
+
+      const filtered = surveys.filter(function(s) {
+        if (currentSurveyBandFilter === "all") return true;
+        const is5 = (s.channel && Number(s.channel) > 14) || (s.band && String(s.band).indexOf("5") >= 0);
+        return currentSurveyBandFilter === "5" ? is5 : !is5;
+      });
+
+      if (filtered.length > 0) {
+        filtered.forEach(s => {
+          const tr = document.createElement("tr");
+          const rssi = s.rssi || -100;
+          const q = s.quality || 0;
+          const barColor = rssi >= -65 ? "#10b981" : (rssi >= -80 ? "#f59e0b" : "#ef4444");
+
+          tr.innerHTML =
+            '<td style="font-weight: 600;">' + escapeHtml(s.ssid || "<Hidden>") + '</td>' +
+            '<td style="font-family: monospace; font-size: 0.8rem; color: var(--text-muted);">' + escapeHtml(s.bssid || "N/A") + '</td>' +
+            '<td><div class="rssi-bar-wrap"><div class="rssi-bar"><div class="rssi-fill" style="width: ' + q + '%; background: ' + barColor + ';"></div></div><span>' + rssi + ' dBm</span></div></td>' +
+            '<td>' + q + '%</td>' +
+            '<td>Ch ' + (s.channel || "?") + formatBandPill(s.channel, s.band) + '</td>' +
+            '<td>' + formatPhyModeBadge(s.phy_mode) + '</td>' +
+            '<td>' + escapeHtml(s.encryption || 'Open') + '</td>' +
+            '<td><span style="display: inline-flex; align-items: center; gap: 4px; color: #10b981; font-weight: 600; font-size: 0.75rem;"><span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981;"></span>Active</span></td>';
+          tbody.appendChild(tr);
+        });
+      } else {
+        tbody.innerHTML = "<tr><td colspan='8' style='text-align: center; color: var(--text-muted); padding: 2rem;'>No surrounding APs in selected band.</td></tr>";
+      }
+    }
+
     function formatPhyModeBadge(phyMode) {
       const pm = (phyMode || "WIFI_4").toUpperCase();
       if (pm === "WIFI_6" || pm.includes("AX")) {
         return '<span style="background:rgba(16,185,129,0.16); color:#10b981; border:1px solid rgba(16,185,129,0.35); padding:2px 7px; border-radius:4px; font-size:0.75rem; font-weight:700;">Wi-Fi 6 (ax)</span>';
+      }
+      if (pm === "WIFI_5" || pm.includes("AC")) {
+        return '<span style="background:rgba(129,140,248,0.16); color:#818cf8; border:1px solid rgba(129,140,248,0.35); padding:2px 7px; border-radius:4px; font-size:0.75rem; font-weight:700;">Wi-Fi 5 (ac)</span>';
       }
       if (pm === "WIFI_4" || pm.includes("11N")) {
         return '<span style="background:var(--badge-bg); color:var(--text-main); padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 4 (n)</span>';
       }
       if (pm === "WIFI_3" || pm.includes("11G")) {
         return '<span style="background:rgba(245,158,11,0.15); color:#f59e0b; padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 3 (g)</span>';
+      }
+      if (pm === "WIFI_2" || pm.includes("11A")) {
+        return '<span style="background:rgba(167,139,250,0.15); color:#a78bfa; padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 2 (a)</span>';
       }
       if (pm === "WIFI_1" || pm.includes("11B")) {
         return '<span style="background:rgba(239,68,68,0.15); color:#ef4444; padding:2px 6px; border-radius:4px; font-size:0.75rem;">Wi-Fi 1 (b)</span>';
@@ -6181,7 +6258,7 @@ export function renderDashboardHtml(): string {
               '</div>'
             ) : '<span style="color: var(--text-muted);">—</span>') + '</td>' +
             '<td>' + (q !== null ? (q + '%') : '<span style="color: var(--text-muted);">—</span>') + '</td>' +
-            '<td>Ch ' + (s.channel || "?") + '</td>' +
+            '<td>Ch ' + (s.channel || "?") + formatBandPill(s.channel, s.band) + '</td>' +
             '<td>' + formatPhyModeBadge(s.phy_mode) + '</td>' +
             '<td style="color: var(--text-muted);">' + escapeHtml(s.encryption || 'Open') + '</td>' +
             '<td><span title="' + (s.last_seen ? new Date(s.last_seen * 1000).toLocaleString() : '') + '" style="color: #f59e0b; font-size: 0.75rem; font-weight: 500;">' + formatLastSeen(s.last_seen) + '</span></td>';
@@ -6422,15 +6499,38 @@ export function renderDashboardHtml(): string {
         slots.push(startSlot + (i * 1800));
       }
 
-      // Initialize 13 channels matrix
-      const matrix = {};
-      for (let ch = 1; ch <= 13; ch++) {
-        matrix[ch] = new Array(48).fill(null);
+      // Build active channel list: 1..13 (2.4 GHz) + any scanned 5 GHz channels (> 14)
+      const ch2gList = [];
+      for (let ch = 1; ch <= 13; ch++) ch2gList.push(ch);
+      const ch5gSet = new Set();
+      for (let i = 0; i < utilHistory.length; i++) {
+        if (utilHistory[i].channel > 14) ch5gSet.add(utilHistory[i].channel);
       }
+      const ch5gList = Array.from(ch5gSet).sort((a, b) => a - b);
+      const allHeatmapChannels = ch2gList.concat(ch5gList);
+
+      const hmTitleEl = document.getElementById("channelHeatmapTitle");
+      const hmSubEl = document.getElementById("channelHeatmapSub");
+      if (hmTitleEl) {
+        hmTitleEl.innerText = ch5gList.length > 0
+          ? "24-Hour Spectrum & BLE Heatmap (2.4 GHz + 5 GHz + BLE)"
+          : "24-Hour Spectrum & BLE Heatmap (13 Channels + BLE)";
+      }
+      if (hmSubEl) {
+        hmSubEl.innerText = ch5gList.length > 0
+          ? ("(48 × 30-min Intervals, 13 (2.4G) + " + ch5gList.length + " (5G) Channels + Unique BLE Devices)")
+          : "(48 × 30-min Intervals, 13 Wi-Fi Channels + Unique BLE Devices)";
+      }
+
+      // Initialize channel matrix
+      const matrix = {};
+      allHeatmapChannels.forEach(ch => {
+        matrix[ch] = new Array(48).fill(null);
+      });
 
       for (let i = 0; i < utilHistory.length; i++) {
         const u = utilHistory[i];
-        if (u.channel < 1 || u.channel > 13) continue;
+        if (!matrix[u.channel]) continue;
         const slotIdx = Math.round((u.timestamp - startSlot) / 1800);
         if (slotIdx >= 0 && slotIdx < 48) {
           if (!matrix[u.channel][slotIdx]) {
@@ -6530,13 +6630,20 @@ export function renderDashboardHtml(): string {
       headerRow.appendChild(headerCols);
       container.appendChild(headerRow);
 
-      // 2. Render 13 Channel Rows
-      for (let ch = 1; ch <= 13; ch++) {
+      // 2. Render 2.4 GHz (Ch 1-13) + 5 GHz Channel Rows
+      allHeatmapChannels.forEach(function(ch, idx) {
+        if (idx === ch2gList.length && ch5gList.length > 0) {
+          const divRow = document.createElement("div");
+          divRow.style.cssText = "font-size:0.68rem; font-weight:700; color:#a78bfa; text-transform:uppercase; letter-spacing:0.5px; margin:6px 0 3px 0; padding-top:4px; border-top:1px dashed rgba(167,139,250,0.3);";
+          divRow.innerText = "5 GHz Band (Ch 36–165)";
+          container.appendChild(divRow);
+        }
         const row = document.createElement("div");
         row.className = "heatmap-row";
 
         const chLabel = document.createElement("div");
         chLabel.className = "heatmap-row-label";
+        if (ch > 14) chLabel.style.color = "#a78bfa";
         chLabel.innerText = "Ch " + ch;
         row.appendChild(chLabel);
 
@@ -6551,25 +6658,26 @@ export function renderDashboardHtml(): string {
           const slotTime = slots[i];
           const timeLabel = new Date(slotTime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           const endTimeLabel = new Date((slotTime + 1800) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          const bandLabel = (ch > 14) ? "5 GHz" : "2.4 GHz";
 
           if (cellData) {
             const avgAir = cellData.sumAirtime / cellData.count;
             const color = getAirtimeHeatmapColor(avgAir, currentHeatmapPalette);
             cell.style.background = color;
-            const tipText = 'Ch ' + ch + ' (' + timeLabel + ' - ' + endTimeLabel + '): ' + avgAir.toFixed(1) + '% airtime, ' + cellData.dataFrames.toLocaleString() + ' data, ' + cellData.mgmtFrames.toLocaleString() + ' mgmt, ' + cellData.ctrlFrames.toLocaleString() + ' ctrl, ' + cellData.transmitters + ' transmitters';
+            const tipText = 'Ch ' + ch + ' (' + bandLabel + ', ' + timeLabel + ' - ' + endTimeLabel + '): ' + avgAir.toFixed(1) + '% airtime, ' + cellData.dataFrames.toLocaleString() + ' data, ' + cellData.mgmtFrames.toLocaleString() + ' mgmt, ' + cellData.ctrlFrames.toLocaleString() + ' ctrl, ' + cellData.transmitters + ' transmitters';
             cell.title = tipText;
 
             cell.addEventListener("mouseenter", function() {
               if (hoverInfo) {
-                hoverInfo.innerHTML = '<span style="color:#fff; font-weight:600;">Ch ' + ch + '</span> &bull; <span style="color:var(--primary);">' + timeLabel + ' - ' + endTimeLabel + '</span> &bull; Airtime: <span style="color:' + color + '; font-weight:700;">' + avgAir.toFixed(1) + '%</span> | Data: ' + cellData.dataFrames.toLocaleString() + ' | Mgmt: ' + cellData.mgmtFrames.toLocaleString() + ' | Ctrl: ' + cellData.ctrlFrames.toLocaleString() + ' | <span style="color:#10b981; font-weight:600;">' + cellData.transmitters + ' Tx</span>';
+                hoverInfo.innerHTML = '<span style="color:#fff; font-weight:600;">Ch ' + ch + ' (' + bandLabel + ')</span> &bull; <span style="color:var(--primary);">' + timeLabel + ' - ' + endTimeLabel + '</span> &bull; Airtime: <span style="color:' + color + '; font-weight:700;">' + avgAir.toFixed(1) + '%</span> | Data: ' + cellData.dataFrames.toLocaleString() + ' | Mgmt: ' + cellData.mgmtFrames.toLocaleString() + ' | Ctrl: ' + cellData.ctrlFrames.toLocaleString() + ' | <span style="color:#10b981; font-weight:600;">' + cellData.transmitters + ' Tx</span>';
               }
             });
           } else {
             cell.style.background = "rgba(100, 116, 139, 0.15)";
-            cell.title = 'Ch ' + ch + ' (' + timeLabel + ' - ' + endTimeLabel + '): No telemetry data';
+            cell.title = 'Ch ' + ch + ' (' + bandLabel + ', ' + timeLabel + ' - ' + endTimeLabel + '): No telemetry data';
             cell.addEventListener("mouseenter", function() {
               if (hoverInfo) {
-                hoverInfo.innerHTML = '<span style="color:var(--text-muted);">Ch ' + ch + ' &bull; ' + timeLabel + ' - ' + endTimeLabel + ' &bull; No telemetry data recorded</span>';
+                hoverInfo.innerHTML = '<span style="color:var(--text-muted);">Ch ' + ch + ' (' + bandLabel + ') &bull; ' + timeLabel + ' - ' + endTimeLabel + ' &bull; No telemetry data recorded</span>';
               }
             });
           }
@@ -6585,7 +6693,7 @@ export function renderDashboardHtml(): string {
 
         row.appendChild(cellsWrap);
         container.appendChild(row);
-      }
+      });
 
       // 3. Render Unique BLE Devices Row
       let max24hBle = 0;
@@ -6658,6 +6766,12 @@ export function renderDashboardHtml(): string {
       container.appendChild(bleRow);
     }
 
+    const CHANNELS_5G_LIST = [
+      36, 40, 44, 48, 52, 56, 60, 64,
+      100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+      149, 153, 157, 161, 165
+    ];
+
     const CHANNEL_COLORS_13 = [
       '#38bdf8', '#06b6d4', '#14b8a6', '#10b981', '#84cc16',
       '#f59e0b', '#f97316', '#ef4444', '#ec4899', '#d946ef',
@@ -6675,6 +6789,33 @@ export function renderDashboardHtml(): string {
       const utilHistory = rawUtil.filter(u => u.timestamp >= cutoffSec);
       const latestUtil = currentStationData.latest_channel_utilization || [];
       const latestScanMs = currentStationData.latest_scan_duration_ms;
+
+      const has5gSupport = rawUtil.some(u => u.channel > 14) ||
+        latestUtil.some(u => u.channel > 14) ||
+        (currentStationData.latest_survey || []).some(s => s.channel > 14) ||
+        String(currentStationData.station?.board_type || "").toUpperCase() === "ESP32C5";
+
+      const chSub = document.getElementById("channelSectionSubtitle");
+      if (chSub) {
+        chSub.innerText = has5gSupport
+          ? "Measured across 2.4 GHz (Ch 1–13) & 5 GHz (Ch 36–165) with spectrum scan duration"
+          : "Measured across all 13 channels with Wi-Fi spectrum scan duration";
+      }
+      const chTblTitle = document.getElementById("channelTableTitle");
+      if (chTblTitle) {
+        chTblTitle.innerText = latestUtil.some(u => u.channel > 14)
+          ? ("Latest Channel Breakdown Table (" + latestUtil.length + " Channels: 2.4 GHz + 5 GHz)")
+          : "Latest Channel Breakdown Table (13 Channels)";
+      }
+      ["optChannelBand5g", "optChannel5gNonDfs", "optChannel5gIndiv"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = has5gSupport ? "" : "none";
+      });
+      if (!has5gSupport && (selectedChannelView === "band_5g" || selectedChannelView === "5g_non_dfs" || selectedChannelView === "all_5g_individual")) {
+        selectedChannelView = "combined";
+        const sel = document.getElementById("channelViewSelect");
+        if (sel) sel.value = "combined";
+      }
 
       const statAvgLabel = document.getElementById("stat-avg-label");
       if (statAvgLabel) {
@@ -6694,27 +6835,29 @@ export function renderDashboardHtml(): string {
         const airClass = avgAir >= 50 ? '#ef4444' : (avgAir >= 25 ? '#f59e0b' : '#38bdf8');
         if (statAvgEl) statAvgEl.innerHTML = \`<span style="color:\${airClass}">\${avgAir}%</span>\`;
 
-        // Peak Channel
+        // Peak Channel across all scanned channels (2.4 GHz + 5 GHz)
         const chanMap = {};
-        for (let ch = 1; ch <= 13; ch++) chanMap[ch] = { sum: 0, count: 0 };
         utilHistory.forEach(r => {
-          if (chanMap[r.channel]) {
-            chanMap[r.channel].sum += (r.airtime_pct || 0);
-            chanMap[r.channel].count++;
-          }
+          if (!r.channel) return;
+          if (!chanMap[r.channel]) chanMap[r.channel] = { sum: 0, count: 0 };
+          chanMap[r.channel].sum += (r.airtime_pct || 0);
+          chanMap[r.channel].count++;
         });
         let peakCh = 1;
         let peakAvg = 0;
-        for (let ch = 1; ch <= 13; ch++) {
-          if (chanMap[ch].count > 0) {
-            const chAvg = chanMap[ch].sum / chanMap[ch].count;
+        Object.keys(chanMap).forEach(chKey => {
+          const chNum = Number(chKey);
+          const entry = chanMap[chKey];
+          if (entry.count > 0) {
+            const chAvg = entry.sum / entry.count;
             if (chAvg > peakAvg) {
               peakAvg = chAvg;
-              peakCh = ch;
+              peakCh = chNum;
             }
           }
-        }
-        if (statPeakEl) statPeakEl.innerHTML = \`Ch \${peakCh} <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(\${peakAvg.toFixed(1)}%)</span>\`;
+        });
+        const peakBandTag = peakCh > 14 ? ' <span style="font-size:0.68rem;color:#a78bfa;">(5G)</span>' : '';
+        if (statPeakEl) statPeakEl.innerHTML = \`Ch \${peakCh}\${peakBandTag} <span style="font-size:0.75rem; font-weight:normal; color:var(--text-muted);">(\${peakAvg.toFixed(1)}%)</span>\`;
       } else {
         if (statAvgEl) statAvgEl.innerText = "—";
         if (statPeakEl) statPeakEl.innerText = "—";
@@ -6813,6 +6956,27 @@ export function renderDashboardHtml(): string {
             borderWidth: 2.5,
             yAxisID: 'y'
           });
+        } else if (selectedChannelView === "band_2g" || selectedChannelView === "band_5g") {
+          const want5g = (selectedChannelView === "band_5g");
+          const bandAirtime = sortedTs.map(ts => {
+            const list = (tsUtilMap.get(ts) || []).filter(it => want5g ? it.channel > 14 : (it.channel >= 1 && it.channel <= 13));
+            if (list.length === 0) return null;
+            const avg = list.reduce((s, it) => s + (it.airtime_pct || 0), 0) / list.length;
+            return Math.round(avg * 10) / 10;
+          });
+
+          datasets.push({
+            label: want5g ? '5 GHz Band Avg (%)' : '2.4 GHz Band Avg (%)',
+            data: bandAirtime,
+            borderColor: want5g ? '#a78bfa' : '#38bdf8',
+            backgroundColor: want5g ? 'rgba(167, 139, 250, 0.15)' : 'rgba(56, 189, 248, 0.15)',
+            fill: true,
+            tension: 0.3,
+            spanGaps: true,
+            pointRadius: 2.5,
+            borderWidth: 2.5,
+            yAxisID: 'y'
+          });
         } else if (selectedChannelView === "non_overlapping") {
           const focusChans = [
             { ch: 1, label: 'Channel 1 (2.412 GHz)', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.1)' },
@@ -6837,6 +7001,52 @@ export function renderDashboardHtml(): string {
               spanGaps: true,
               pointRadius: 2,
               borderWidth: 2,
+              yAxisID: 'y'
+            });
+          });
+        } else if (selectedChannelView === "5g_non_dfs") {
+          const focus5g = [36, 40, 44, 48, 149, 153, 157, 161, 165];
+          focus5g.forEach((ch, idx) => {
+            const color = CHANNEL_COLORS_13[idx % CHANNEL_COLORS_13.length];
+            const data = sortedTs.map(ts => {
+              const list = tsUtilMap.get(ts);
+              if (!list) return null;
+              const found = list.find(it => it.channel === ch);
+              return found ? Math.round(found.airtime_pct * 10) / 10 : null;
+            });
+            if (data.some(v => v !== null)) {
+              datasets.push({
+                label: 'Ch ' + ch + ' (5G)',
+                data: data,
+                borderColor: color,
+                backgroundColor: 'transparent',
+                tension: 0.3,
+                spanGaps: true,
+                pointRadius: 2,
+                borderWidth: 1.8,
+                yAxisID: 'y'
+              });
+            }
+          });
+        } else if (selectedChannelView === "all_5g_individual") {
+          const active5g = Array.from(new Set(utilHistory.filter(u => u.channel > 14).map(u => u.channel))).sort((a, b) => a - b);
+          active5g.forEach((ch, idx) => {
+            const color = CHANNEL_COLORS_13[idx % CHANNEL_COLORS_13.length];
+            const data = sortedTs.map(ts => {
+              const list = tsUtilMap.get(ts);
+              if (!list) return null;
+              const found = list.find(it => it.channel === ch);
+              return found ? Math.round(found.airtime_pct * 10) / 10 : null;
+            });
+            datasets.push({
+              label: 'Ch ' + ch,
+              data: data,
+              borderColor: color,
+              backgroundColor: 'transparent',
+              tension: 0.3,
+              spanGaps: true,
+              pointRadius: 1.5,
+              borderWidth: 1.5,
               yAxisID: 'y'
             });
           });
@@ -6994,7 +7204,7 @@ export function renderDashboardHtml(): string {
                 : \`<span style="background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.3); padding:1px 6px; border-radius:4px; font-size:0.7rem;">Low</span>\`);
 
             tr.innerHTML = \`
-              <td style="font-weight:600; padding:6px 10px;">Ch \${row.channel}</td>
+              <td style="font-weight:600; padding:6px 10px;">Ch \${row.channel}\${formatBandPill(row.channel)}</td>
               <td style="padding:6px 10px;">
                 <div class="rssi-bar-wrap" style="min-width:110px;">
                   <div class="rssi-bar"><div class="rssi-fill" style="width:\${Math.min(100, airNum)}%; background:\${barColor};"></div></div>
@@ -7089,8 +7299,11 @@ export function renderDashboardHtml(): string {
         });
       }
 
-      // Matrix: numDays rows x 48 slots
-      const wifiMatrix = Array.from({ length: numDays }, () => 
+      const wifi5gSection = document.getElementById("weeklyWifi5gSection");
+      const wifi5gContainer = document.getElementById("weeklyWifi5gHeatmapContainer");
+      if (wifi5gContainer) wifi5gContainer.innerHTML = "";
+
+      const makeWifiMatrix = () => Array.from({ length: numDays }, () => 
         Array.from({ length: 48 }, () => ({
           count: 0,
           peakAirtime: 0,
@@ -7103,6 +7316,9 @@ export function renderDashboardHtml(): string {
           transmitters: 0
         }))
       );
+      const wifiMatrix = makeWifiMatrix();
+      const wifi5gMatrix = makeWifiMatrix();
+      let has5gWeekly = rawUtil.some(u => u.channel > 14);
 
       const btMatrix = Array.from({ length: numDays }, () => 
         Array.from({ length: 48 }, () => ({
@@ -7116,15 +7332,17 @@ export function renderDashboardHtml(): string {
         }))
       );
 
-      // Populate Wi-Fi from channel_utilization
+      // Populate Wi-Fi from channel_utilization (split 2.4 GHz Ch 1-13 vs 5 GHz Ch 36-165)
       rawUtil.forEach(u => {
-        if (!u.timestamp) return;
+        if (!u.timestamp || !u.channel) return;
+        const targetMat = (u.channel > 14) ? wifi5gMatrix : (u.channel >= 1 && u.channel <= 13 ? wifiMatrix : null);
+        if (!targetMat) return;
         for (let dIdx = 0; dIdx < numDays; dIdx++) {
           const d = days[dIdx];
           if (u.timestamp >= d.startTs && u.timestamp < d.endTs) {
             const secInDay = u.timestamp - d.startTs;
             const slotIdx = Math.min(47, Math.max(0, Math.floor(secInDay / 1800)));
-            const cell = wifiMatrix[dIdx][slotIdx];
+            const cell = targetMat[dIdx][slotIdx];
             cell.count++;
             const air = u.airtime_pct || 0;
             cell.sumAirtime += air;
@@ -7132,7 +7350,7 @@ export function renderDashboardHtml(): string {
               cell.peakAirtime = air;
               cell.peakChannel = u.channel;
             }
-            if (u.channel) cell.activeChannels.add(u.channel);
+            cell.activeChannels.add(u.channel);
             cell.dataFrames += (u.data_frames || 0);
             cell.mgmtFrames += (u.mgmt_frames || 0);
             cell.ctrlFrames += (u.ctrl_frames || 0);
@@ -7202,27 +7420,48 @@ export function renderDashboardHtml(): string {
               : (s.interval_index >= 0 && s.interval_index < 48 ? s.interval_index : -1);
             if (slotIdx >= 0) {
               const wCell = wifiMatrix[dIdx][slotIdx];
-              if (wCell.count === 0 && s.channel_max_airtime) {
+              const w5Cell = wifi5gMatrix[dIdx][slotIdx];
+              if (s.channel_max_airtime) {
                 try {
                   const arr = JSON.parse(s.channel_max_airtime);
                   if (Array.isArray(arr) && arr.length > 0) {
-                    let maxA = 0;
-                    let maxCh = 1;
-                    let sumA = 0;
-                    arr.forEach((val, idx) => {
-                      const num = Number(val) || 0;
-                      sumA += num;
-                      if (num > 0) wCell.activeChannels.add(idx + 1);
-                      if (num > maxA) {
-                        maxA = num;
-                        maxCh = idx + 1;
+                    if (wCell.count === 0) {
+                      let maxA = 0, maxCh = 1, sumA = 0, cnt2 = 0;
+                      const limit2g = Math.min(13, arr.length);
+                      for (let idx = 0; idx < limit2g; idx++) {
+                        const num = Number(arr[idx]) || 0;
+                        sumA += num;
+                        cnt2++;
+                        if (num > 0) wCell.activeChannels.add(idx + 1);
+                        if (num > maxA) { maxA = num; maxCh = idx + 1; }
                       }
-                    });
-                    if (maxA > 0) {
-                      wCell.count = arr.length;
-                      wCell.peakAirtime = maxA;
-                      wCell.peakChannel = maxCh;
-                      wCell.sumAirtime = sumA;
+                      if (maxA > 0) {
+                        wCell.count = cnt2;
+                        wCell.peakAirtime = maxA;
+                        wCell.peakChannel = maxCh;
+                        wCell.sumAirtime = sumA;
+                      }
+                    }
+                    if (arr.length > 13) {
+                      has5gWeekly = true;
+                      if (w5Cell.count === 0) {
+                        let maxA5 = 0, maxCh5 = 36, sumA5 = 0, cnt5 = 0;
+                        for (let idx = 13; idx < arr.length; idx++) {
+                          const ch5 = CHANNELS_5G_LIST[idx - 13];
+                          if (!ch5) continue;
+                          const num = Number(arr[idx]) || 0;
+                          sumA5 += num;
+                          cnt5++;
+                          if (num > 0) w5Cell.activeChannels.add(ch5);
+                          if (num > maxA5) { maxA5 = num; maxCh5 = ch5; }
+                        }
+                        if (cnt5 > 0 && (maxA5 > 0 || sumA5 > 0)) {
+                          w5Cell.count = cnt5;
+                          w5Cell.peakAirtime = maxA5;
+                          w5Cell.peakChannel = maxCh5;
+                          w5Cell.sumAirtime = sumA5;
+                        }
+                      }
                     }
                   }
                 } catch(e) {}
@@ -7269,76 +7508,102 @@ export function renderDashboardHtml(): string {
         return headerRow;
       }
 
-      // --- 1. Wi-Fi Spectrum Heatmap ---
-      wifiContainer.appendChild(createTimeHeaderRow());
-      const wifiHover = document.getElementById("weeklyWifiHoverInfo");
+      function renderWifiBandWeeklyMatrix(targetContainer, hoverEl, mat, emptyMsg, labelColor) {
+        targetContainer.appendChild(createTimeHeaderRow());
+        for (let dIdx = 0; dIdx < numDays; dIdx++) {
+          const d = days[dIdx];
+          const row = document.createElement("div");
+          row.className = "heatmap-row";
 
-      for (let dIdx = 0; dIdx < numDays; dIdx++) {
-        const d = days[dIdx];
-        const row = document.createElement("div");
-        row.className = "heatmap-row";
+          const label = document.createElement("div");
+          label.className = "heatmap-row-label";
+          label.style.width = "78px";
+          label.style.fontSize = "0.68rem";
+          label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
+          label.style.color = (dIdx === numDays - 1) ? (labelColor || "var(--primary)") : "var(--text-muted)";
+          label.innerText = d.dayLabel;
+          row.appendChild(label);
 
-        const label = document.createElement("div");
-        label.className = "heatmap-row-label";
-        label.style.width = "78px";
-        label.style.fontSize = "0.68rem";
-        label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
-        label.style.color = (dIdx === numDays - 1) ? "var(--primary)" : "var(--text-muted)";
-        label.innerText = d.dayLabel;
-        row.appendChild(label);
+          const cellsWrap = document.createElement("div");
+          cellsWrap.className = "heatmap-cells-wrap";
 
-        const cellsWrap = document.createElement("div");
-        cellsWrap.className = "heatmap-cells-wrap";
+          for (let slot = 0; slot < 48; slot++) {
+            const cell = document.createElement("div");
+            cell.className = "heatmap-cell";
+            const cellData = mat[dIdx][slot];
 
-        for (let slot = 0; slot < 48; slot++) {
-          const cell = document.createElement("div");
-          cell.className = "heatmap-cell";
-          const cellData = wifiMatrix[dIdx][slot];
+            const startH = String(Math.floor(slot / 2)).padStart(2, '0');
+            const startM = (slot % 2 === 0) ? '00' : '30';
+            const endH = String(Math.floor((slot + 1) / 2)).padStart(2, '0');
+            const endM = ((slot + 1) % 2 === 0) ? '00' : '30';
+            const timeRange = startH + ':' + startM + ' – ' + endH + ':' + endM;
 
-          const startH = String(Math.floor(slot / 2)).padStart(2, '0');
-          const startM = (slot % 2 === 0) ? '00' : '30';
-          const endH = String(Math.floor((slot + 1) / 2)).padStart(2, '0');
-          const endM = ((slot + 1) % 2 === 0) ? '00' : '30';
-          const timeRange = startH + ':' + startM + ' – ' + endH + ':' + endM;
+            if (cellData.count > 0) {
+              const avgAir = cellData.sumAirtime / cellData.count;
+              const metricVal = (currentWeeklyHeatmapMode === "avg") ? avgAir : cellData.peakAirtime;
+              const color = getAirtimeHeatmapColor(metricVal, currentHeatmapPalette);
+              cell.style.background = color;
+              if (currentWeeklyHeatmapMode === "avg") {
+                cell.title = d.dayLabel + ' (' + timeRange + '): ' + avgAir.toFixed(1) + '% avg, ' + cellData.peakAirtime.toFixed(1) + '% peak (Ch ' + (cellData.peakChannel || 'all') + ')';
+              } else {
+                cell.title = d.dayLabel + ' (' + timeRange + '): ' + cellData.peakAirtime.toFixed(1) + '% peak (Ch ' + (cellData.peakChannel || 'all') + '), ' + avgAir.toFixed(1) + '% avg';
+              }
 
-          if (cellData.count > 0) {
-            const avgAir = cellData.sumAirtime / cellData.count;
-            const metricVal = (currentWeeklyHeatmapMode === "avg") ? avgAir : cellData.peakAirtime;
-            const color = getAirtimeHeatmapColor(metricVal, currentHeatmapPalette);
-            cell.style.background = color;
-            if (currentWeeklyHeatmapMode === "avg") {
-              cell.title = d.dayLabel + ' (' + timeRange + '): ' + avgAir.toFixed(1) + '% avg, ' + cellData.peakAirtime.toFixed(1) + '% peak (Ch ' + (cellData.peakChannel || 'all') + ')';
+              cell.addEventListener("mouseenter", function() {
+                if (hoverEl) {
+                  if (currentWeeklyHeatmapMode === "avg") {
+                    hoverEl.innerHTML = '<span style="color:#fff; font-weight:600;">' + d.dayLabel + '</span> &bull; <span style="color:var(--primary);">' + timeRange + '</span> &bull; Avg: <span style="color:' + color + '; font-weight:700;">' + avgAir.toFixed(1) + '%</span> | Peak: ' + cellData.peakAirtime.toFixed(1) + '% (Ch ' + (cellData.peakChannel || 'all') + ') | Active Ch: ' + cellData.activeChannels.size + ' | Tx: ' + cellData.transmitters;
+                  } else {
+                    hoverEl.innerHTML = '<span style="color:#fff; font-weight:600;">' + d.dayLabel + '</span> &bull; <span style="color:var(--primary);">' + timeRange + '</span> &bull; Peak: <span style="color:' + color + '; font-weight:700;">' + cellData.peakAirtime.toFixed(1) + '% (Ch ' + (cellData.peakChannel || 'all') + ')</span> | Avg: ' + avgAir.toFixed(1) + '% | Active Ch: ' + cellData.activeChannels.size + ' | Tx: ' + cellData.transmitters;
+                  }
+                }
+              });
             } else {
-              cell.title = d.dayLabel + ' (' + timeRange + '): ' + cellData.peakAirtime.toFixed(1) + '% peak (Ch ' + (cellData.peakChannel || 'all') + '), ' + avgAir.toFixed(1) + '% avg';
+              cell.style.background = "rgba(100, 116, 139, 0.12)";
+              cell.title = d.dayLabel + ' (' + timeRange + '): No scan data';
+              cell.addEventListener("mouseenter", function() {
+                if (hoverEl) {
+                  hoverEl.innerHTML = '<span style="color:var(--text-muted);">' + d.dayLabel + ' &bull; ' + timeRange + ' &bull; No Wi-Fi scan data recorded</span>';
+                }
+              });
             }
 
-            cell.addEventListener("mouseenter", function() {
-              if (wifiHover) {
-                if (currentWeeklyHeatmapMode === "avg") {
-                  wifiHover.innerHTML = '<span style="color:#fff; font-weight:600;">' + d.dayLabel + '</span> &bull; <span style="color:var(--primary);">' + timeRange + '</span> &bull; Avg: <span style="color:' + color + '; font-weight:700;">' + avgAir.toFixed(1) + '%</span> | Peak: ' + cellData.peakAirtime.toFixed(1) + '% (Ch ' + (cellData.peakChannel || 'all') + ') | Active Ch: ' + cellData.activeChannels.size + ' | Tx: ' + cellData.transmitters;
-                } else {
-                  wifiHover.innerHTML = '<span style="color:#fff; font-weight:600;">' + d.dayLabel + '</span> &bull; <span style="color:var(--primary);">' + timeRange + '</span> &bull; Peak: <span style="color:' + color + '; font-weight:700;">' + cellData.peakAirtime.toFixed(1) + '% (Ch ' + (cellData.peakChannel || 'all') + ')</span> | Avg: ' + avgAir.toFixed(1) + '% | Active Ch: ' + cellData.activeChannels.size + ' | Tx: ' + cellData.transmitters;
-                }
-              }
+            cell.addEventListener("mouseleave", function() {
+              if (hoverEl) hoverEl.innerText = emptyMsg;
             });
-          } else {
-            cell.style.background = "rgba(100, 116, 139, 0.12)";
-            cell.title = d.dayLabel + ' (' + timeRange + '): No scan data';
-            cell.addEventListener("mouseenter", function() {
-              if (wifiHover) {
-                wifiHover.innerHTML = '<span style="color:var(--text-muted);">' + d.dayLabel + ' &bull; ' + timeRange + ' &bull; No Wi-Fi scan data recorded</span>';
-              }
-            });
+
+            cellsWrap.appendChild(cell);
           }
-
-          cell.addEventListener("mouseleave", function() {
-            if (wifiHover) wifiHover.innerText = "Hover over a cell to inspect Wi-Fi metrics";
-          });
-
-          cellsWrap.appendChild(cell);
+          row.appendChild(cellsWrap);
+          targetContainer.appendChild(row);
         }
-        row.appendChild(cellsWrap);
-        wifiContainer.appendChild(row);
+      }
+
+      // --- 1. 2.4 GHz Wi-Fi Spectrum Heatmap ---
+      const wifiHover = document.getElementById("weeklyWifiHoverInfo");
+      renderWifiBandWeeklyMatrix(wifiContainer, wifiHover, wifiMatrix, "Hover over a cell to inspect Wi-Fi metrics", "var(--primary)");
+
+      // --- 1b. 5 GHz Wi-Fi Spectrum Heatmap ---
+      if (wifi5gSection && wifi5gContainer) {
+        if (has5gWeekly) {
+          wifi5gSection.style.display = "block";
+          const w5Title = document.getElementById("weeklyWifi5gTitle");
+          const w5Sub = document.getElementById("weeklyWifi5gSub");
+          if (w5Title) {
+            w5Title.innerText = (currentWeeklyHeatmapMode === "avg")
+              ? "5 GHz Wi-Fi Band (Average Airtime %)"
+              : "5 GHz Wi-Fi Band (Peak Airtime %)";
+          }
+          if (w5Sub) {
+            w5Sub.innerText = (currentWeeklyHeatmapMode === "avg")
+              ? (numDays + "-Day average 5 GHz channel airtime per 30-min window")
+              : (numDays + "-Day peak 5 GHz channel airtime per 30-min window");
+          }
+          const wifi5gHover = document.getElementById("weeklyWifi5gHoverInfo");
+          renderWifiBandWeeklyMatrix(wifi5gContainer, wifi5gHover, wifi5gMatrix, "Hover over a cell to inspect 5 GHz metrics", "#a78bfa");
+        } else {
+          wifi5gSection.style.display = "none";
+        }
       }
 
       // --- 2. Bluetooth Activity Heatmap ---

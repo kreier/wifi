@@ -40,7 +40,6 @@ struct AppConfig {
         backup_enabled = false;
         strncpy(backup_ssid, "S24", sizeof(backup_ssid) - 1);
         strncpy(backup_pass, "12345678", sizeof(backup_pass) - 1);
-        hw.setPreset(BOARD_T18);
     }
 };
 

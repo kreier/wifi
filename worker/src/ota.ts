@@ -77,12 +77,12 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
       targetVersion = env.CANARY_VERSION.trim();
       track = "canary";
     } else {
-      targetVersion = env.STABLE_VERSION || "1.2.1";
+      targetVersion = env.STABLE_VERSION || "1.3.0";
       track = "stable";
     }
   } else {
     // Non-canary station: always follow stable production release
-    targetVersion = env.STABLE_VERSION || "1.2.1";
+    targetVersion = env.STABLE_VERSION || "1.3.0";
     track = "stable";
   }
 
@@ -159,7 +159,7 @@ export async function handleOta(request: Request, env: Env): Promise<Response> {
 
 // Handles binary delivery with Cloudflare R2 as primary and GitHub Releases / Pages as backup
 export async function handleFirmwareDownload(filename: string, request: Request, env: Env): Promise<Response> {
-  const stableTag = `v${env.STABLE_VERSION || "1.2.1"}`;
+  const stableTag = `v${env.STABLE_VERSION || "1.3.0"}`;
   const reqUrl = new URL(request.url);
   const isVersionedUrl = /v\d+\.\d+\.\d+/.test(filename) || reqUrl.searchParams.has("v");
   const primaryCacheControl = isVersionedUrl ? "public, max-age=86400" : "no-cache, must-revalidate";

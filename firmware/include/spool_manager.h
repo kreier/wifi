@@ -8,13 +8,13 @@
 // Raw Partition Telemetry Spool (No LittleFS needed!)
 // Partition: 'spiffs' partition in min_spiffs.csv (192 KB / 48 sectors)
 // Sector 0 (0..4095): Header & State Table with read/write pointers
-// Sectors 1..3 (4096..16383): 48-slot 30-minute Channel History Buffer
-// Sectors 4..47 (16384..196607): Circular binary records (176 KB ring buffer)
+// Sectors 1..4 (4096..20479): 48-slot 30-minute Channel History Buffer (2.4 GHz + 5 GHz)
+// Sectors 5..47 (20480..196607): Circular binary records (172 KB ring buffer)
 
 #define SPOOL_MAGIC_HEADER 0x574D4F4E // "WMON"
 #define SPOOL_REC_MAGIC    0xAA55
 #define SECTOR_SIZE        4096
-#define SPOOL_START_OFFSET 0x4000 // Offset 16 KB (Sector 4)
+#define SPOOL_START_OFFSET 0x5000 // Offset 20 KB (Sector 5)
 
 struct SpoolHeader {
     uint32_t magic;
@@ -364,7 +364,7 @@ public:
                             off += slen;
                         }
                         so["ssid"] = ssidBuf;
-                        so["band"] = "2.4 GHz";
+                        so["band"] = (so["channel"].as<uint8_t>() > 14) ? "5 GHz" : "2.4 GHz";
                     }
                 }
             }

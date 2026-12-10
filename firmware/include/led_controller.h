@@ -12,9 +12,9 @@ enum class LedMode {
 
 class LedController {
 public:
-    LedController(int8_t pin = 5)
+    LedController(int8_t pin = -1)
         : _pin(pin), _rgbPin(-1), _mode(LedMode::OFF), _blinkIntervalMs(250), _lastToggle(0), _state(false), _activeLow(false),
-          _r(0), _g(24), _b(36) {}
+          _initialized(false), _r(0), _g(24), _b(36) {}
 
     void setActiveLow(bool low) {
         _activeLow = low;
@@ -43,21 +43,24 @@ public:
     }
 
     void setPin(int8_t pin) {
-        if (_pin >= 0 && _pin != pin) {
+        if (_initialized && _pin >= 0 && _pin != pin && _rgbPin < 0) {
             setOff();
         }
         _pin = pin;
         if (_pin >= 0 && _rgbPin < 0) {
             pinMode(_pin, OUTPUT);
+            _initialized = true;
             setOff();
         }
     }
 
     void begin() {
         if (_rgbPin >= 0) {
+            _initialized = true;
             writeRgb(0, 0, 0);
         } else if (_pin >= 0) {
             pinMode(_pin, OUTPUT);
+            _initialized = true;
             setOff();
         }
     }
@@ -138,5 +141,6 @@ private:
     uint32_t _lastToggle;
     bool _state;
     bool _activeLow;
+    bool _initialized;
     uint8_t _r, _g, _b;
 };

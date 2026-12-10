@@ -113,7 +113,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
     }
 
     const scanDuration = typeof cycle.scan_duration_ms === "number" ? cycle.scan_duration_ms : null;
-    if (scanDuration !== null && scanDuration < 15000) {
+    if (scanDuration !== null && scanDuration < 30000) {
       latestScanDuration = scanDuration;
     }
 
@@ -214,10 +214,21 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
     if ((Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) || cycle.bluetooth || cycle.ieee802154) {
       let chanAirtimeArr: number[] | null = null;
       if (Array.isArray(cycle.channel_utilization) && cycle.channel_utilization.length > 0) {
-        chanAirtimeArr = Array(13).fill(0);
+        const channels5g = [
+          36, 40, 44, 48, 52, 56, 60, 64,
+          100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+          149, 153, 157, 161, 165
+        ];
+        const has5g = cycle.channel_utilization.some(cu => cu.channel > 14);
+        chanAirtimeArr = Array(has5g ? 13 + channels5g.length : 13).fill(0);
         for (const cu of cycle.channel_utilization) {
           if (cu.channel >= 1 && cu.channel <= 13) {
             chanAirtimeArr[cu.channel - 1] = Math.round(cu.airtime_pct);
+          } else if (has5g) {
+            const idx5 = channels5g.indexOf(cu.channel);
+            if (idx5 >= 0) {
+              chanAirtimeArr[13 + idx5] = Math.round(cu.airtime_pct);
+            }
           }
         }
       }
@@ -266,7 +277,7 @@ export async function handleTelemetry(request: Request, env: Env): Promise<Respo
           encryption: item.encryption || "Unknown",
           phy_mode: item.phy_mode || "WIFI_4",
           channel: typeof item.channel === "number" ? item.channel : null,
-          band: item.band || "2.4 GHz"
+          band: item.band || (typeof item.channel === "number" && item.channel > 14 ? "5 GHz" : "2.4 GHz")
         });
       }
     }

@@ -43,7 +43,7 @@ export default {
       }
 
       // 4. Web Flasher Manifests & Firmware Assets
-      const fwVer = env.STABLE_VERSION || "1.2.1";
+      const fwVer = env.STABLE_VERSION || "1.3.0";
       const fwPath = (name: string) => `firmware/${name}?v=${encodeURIComponent(fwVer)}`;
       const manifestHeaders = {
         "Content-Type": "application/json; charset=utf-8",
@@ -187,7 +187,7 @@ export default {
             {
               chipFamily: "ESP32-C5",
               parts: [
-                { path: fwPath("bootloader-c5.bin"), offset: 0 },
+                { path: fwPath("bootloader-c5.bin"), offset: 8192 },
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }
@@ -208,7 +208,7 @@ export default {
             {
               chipFamily: "ESP32-C5",
               parts: [
-                { path: fwPath("bootloader-c5.bin"), offset: 0 },
+                { path: fwPath("bootloader-c5.bin"), offset: 8192 },
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }
@@ -298,7 +298,7 @@ export default {
             {
               chipFamily: "ESP32-C5",
               parts: [
-                { path: fwPath("bootloader-c5.bin"), offset: 0 },
+                { path: fwPath("bootloader-c5.bin"), offset: 8192 },
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }
@@ -355,7 +355,7 @@ export default {
             {
               chipFamily: "ESP32-C5",
               parts: [
-                { path: fwPath("bootloader-c5.bin"), offset: 0 },
+                { path: fwPath("bootloader-c5.bin"), offset: 8192 },
                 { path: fwPath("partitions-c5.bin"), offset: 32768 },
                 { path: fwPath("boot_app0.bin"), offset: 57344 },
                 { path: fwPath("firmware-c5.bin"), offset: 65536 }

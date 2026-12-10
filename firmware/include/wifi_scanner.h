@@ -12,8 +12,11 @@ public:
         std::vector<SurveyItem> results;
         Serial.println(F("[Scanner] Scanning Wi-Fi spectrum..."));
 
-        // Set station mode for scanning
+        // Set station mode for scanning (enable dual-band 2.4 + 5 GHz where supported)
         WiFi.mode(WIFI_STA);
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+        WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
+#endif
         WiFi.disconnect();
         delay(100);
 
@@ -29,8 +32,9 @@ public:
             return results;
         }
 
-        Serial.printf("[Scanner] Scan complete in %u ms. Found %d networks.\n", (unsigned)scanDurationMs, n);
         results.reserve(n);
+        uint16_t count2g = 0;
+        uint16_t count5g = 0;
 
         for (int i = 0; i < n; i++) {
             SurveyItem item;
@@ -46,12 +50,17 @@ public:
             item.encryption = getEncryptionString(auth);
             item.channel = (uint8_t)WiFi.channel(i);
             item.band = (item.channel > 14) ? "5 GHz" : "2.4 GHz";
+            if (item.channel > 14) count5g++;
+            else count2g++;
 
             const wifi_ap_record_t* ap = reinterpret_cast<const wifi_ap_record_t*>(WiFi.getScanInfoByIndex(i));
             item.phy_mode = determinePhyMode(ap, auth, item.channel);
 
             results.push_back(item);
         }
+
+        Serial.printf("[Scanner] Scan complete in %u ms. Found %d networks (2.4 GHz: %u, 5 GHz: %u).\n",
+                      (unsigned)scanDurationMs, n, (unsigned)count2g, (unsigned)count5g);
 
         // Free scan memory and turn off Wi-Fi radio to reclaim DRAM for Bluetooth / 802.15.4 scanning
         WiFi.scanDelete();
@@ -91,9 +100,14 @@ public:
 #if defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(CONFIG_SOC_WIFI_HE_SUPPORT) && CONFIG_SOC_WIFI_HE_SUPPORT)
             if (ap->phy_11ax) return "WIFI_6"; // 802.11ax (Wi-Fi 6)
 #endif
+            if (ap->phy_11ac) return "WIFI_5"; // 802.11ac (Wi-Fi 5)
             if (ap->phy_11n) return "WIFI_4";  // 802.11n (Wi-Fi 4)
             if (ap->phy_11g) return "WIFI_3";  // 802.11g (Wi-Fi 3)
+            if (ap->phy_11a) return "WIFI_2";  // 802.11a (5 GHz legacy)
             if (ap->phy_11b) return "WIFI_1";  // 802.11b (Wi-Fi 1)
+        }
+        if (channel > 14) {
+            return "WIFI_5"; // 5 GHz fallback
         }
         if (channel > 13 && channel <= 14) {
             return "WIFI_1"; // Channel 14 is DSSS only / 802.11b legacy (Japan TELEC)

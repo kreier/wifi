@@ -48,7 +48,7 @@ public:
         }
 
         // Hardware Profile
-        uint8_t hwType = prefs.getUChar("hw_type", (uint8_t)BOARD_T18);
+        uint8_t hwType = prefs.getUChar("hw_type", config.hw.board_type);
         config.hw.setPreset((BoardType)hwType);
 
         String hwName = prefs.getString("hw_name", "");

@@ -97,6 +97,7 @@ struct HardwareProfile {
                 battery_divider = 0.33f;
                 has_5ghz = true;
                 has_wifi6 = true;
+                has_802154 = true;
                 led_active_low = false;
                 break;
             case BOARD_ESP32C6:

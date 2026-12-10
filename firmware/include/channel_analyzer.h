@@ -134,13 +134,31 @@ public:
         bool *bootPressed = nullptr
     ) {
         std::vector<ChannelUtilizationItem> results;
+
+        static const uint8_t CHANNELS_2G[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+        static const uint8_t CHANNELS_5G[] = {
+            36, 40, 44, 48,
+            52, 56, 60, 64,
+            100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+            149, 153, 157, 161, 165
+        };
+        const size_t totalChans = sizeof(CHANNELS_2G) + sizeof(CHANNELS_5G);
+        Serial.printf("[ChannelAnalyzer] Starting %u-channel dual-band (2.4 + 5 GHz) promiscuous congestion survey...\n",
+                      (unsigned)totalChans);
+#else
+        const size_t totalChans = sizeof(CHANNELS_2G);
         Serial.println(F("[ChannelAnalyzer] Starting 13-channel promiscuous congestion survey..."));
+#endif
 
         if (bootPressed) *bootPressed = false;
 
-        // Ensure station mode and disconnect radio from AP
-        WiFi.disconnect();
+        // Ensure station mode is initialized before disconnecting to avoid ESP_ERR_WIFI_NOT_INIT
         WiFi.mode(WIFI_STA);
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+        WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
+#endif
+        WiFi.disconnect();
         delay(50);
 
         s_chanWork.mux = portMUX_INITIALIZER_UNLOCKED;
@@ -152,7 +170,21 @@ public:
         esp_wifi_set_promiscuous_rx_cb(&promiscuousRxCallback);
         esp_wifi_set_promiscuous(true);
 
-        for (uint8_t ch = 1; ch <= 13; ch++) {
+        for (size_t idx = 0; idx < totalChans; idx++) {
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+            uint8_t ch = (idx < sizeof(CHANNELS_2G)) ? CHANNELS_2G[idx] : CHANNELS_5G[idx - sizeof(CHANNELS_2G)];
+            // 5 GHz has 25 channels: use compact dwell (at least 350ms, ~3.5 beacons) to fit inside 2-min cycle
+            uint32_t chDwellMs = (ch > 14) ? ((dwellMsPerChannel / 3 >= 350) ? (dwellMsPerChannel / 3) : 350) : dwellMsPerChannel;
+#else
+            uint8_t ch = CHANNELS_2G[idx];
+            uint32_t chDwellMs = dwellMsPerChannel;
+#endif
+
+            // Switch to target channel (skip disallowed regulatory channels cleanly)
+            if (esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE) != ESP_OK) {
+                continue;
+            }
+
             // While scanning have the LED on
             if (led) led->setSolid(true);
 
@@ -169,13 +201,10 @@ public:
             s_chanWork.unique_mac_count = 0;
             portEXIT_CRITICAL(&s_chanWork.mux);
 
-            // Switch to target channel
-            esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
-
             // Dwell for specified duration, polling BOOT button
             uint32_t dwellStart = millis();
             bool aborted = false;
-            while (millis() - dwellStart < dwellMsPerChannel) {
+            while (millis() - dwellStart < chDwellMs) {
                 if (digitalRead(BOOT_BUTTON_PIN) == LOW) {
                     Serial.println(F("[ChannelAnalyzer] BOOT button press detected during channel scan!"));
                     if (bootPressed) *bootPressed = true;
@@ -203,22 +232,24 @@ public:
             item.rssi_hist[3] = s_chanWork.rssi_bins[3];
             item.unique_transmitters = s_chanWork.unique_mac_count;
 
-            uint64_t dwellUs = (uint64_t)dwellMsPerChannel * 1000ULL;
+            uint64_t dwellUs = (uint64_t)chDwellMs * 1000ULL;
             float airtime = ((float)s_chanWork.total_airtime_us / (float)dwellUs) * 100.0f;
             if (airtime > 100.0f) airtime = 100.0f;
             item.airtime_pct = airtime;
             portEXIT_CRITICAL(&s_chanWork.mux);
 
             results.push_back(item);
-            Serial.printf("[ChannelAnalyzer] Ch %2d: %4u mgmt, %4u data, %4u ctrl, %2u transmitters, %5.1f%% airtime\n",
-                          ch, (unsigned)item.mgmt_frames, (unsigned)item.data_frames, (unsigned)item.ctrl_frames,
+            Serial.printf("[ChannelAnalyzer] Ch %3d (%s): %4u mgmt, %4u data, %4u ctrl, %2u transmitters, %5.1f%% airtime\n",
+                          ch, (ch > 14) ? "5G  " : "2.4G",
+                          (unsigned)item.mgmt_frames, (unsigned)item.data_frames, (unsigned)item.ctrl_frames,
                           (unsigned)item.unique_transmitters, item.airtime_pct);
 
-            // When switching to the next channel have the LED off, maybe 100 ms - so it is not static lit
-            if (ch < 13) {
+            // Brief LED-off blink between channels
+            if (idx + 1 < totalChans) {
                 if (led) led->setOff();
                 uint32_t offStart = millis();
-                while (millis() - offStart < 100) {
+                uint32_t gapMs = (ch > 14) ? 30 : 100;
+                while (millis() - offStart < gapMs) {
                     if (digitalRead(BOOT_BUTTON_PIN) == LOW) {
                         Serial.println(F("[ChannelAnalyzer] BOOT button press detected between channels!"));
                         if (bootPressed) *bootPressed = true;
@@ -237,7 +268,7 @@ public:
         if (led) led->setOff();
         delay(50);
 
-        Serial.println(F("[ChannelAnalyzer] Completed 13-channel survey."));
+        Serial.printf("[ChannelAnalyzer] Completed %u-channel survey.\n", (unsigned)results.size());
         return results;
     }
 };

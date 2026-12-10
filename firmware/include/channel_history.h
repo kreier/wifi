@@ -7,11 +7,26 @@
 #include "app_state.h"
 #include "api_client.h"
 
-#define CHAN_HIST_MAGIC   0x43484953 // "CHIS" (Channel History)
-#define CHAN_HIST_OFFSET  0x1000     // Partition offset: Sectors 1..3 in 'spiffs' partition (12 KB)
-#define CHAN_HIST_SECTORS 3
-#define CHAN_HIST_SLOTS   48         // 48 half-hour slots per 24 hours (48 * 30 min = 1440 min = 24h)
-#define CHAN_HIST_CHANS   13         // Wi-Fi 2.4 GHz channels 1..13
+#define CHAN_HIST_MAGIC    0x43484953 // "CHIS" (Channel History)
+#define CHAN_HIST_OFFSET   0x1000     // Partition offset: Sectors 1..4 in 'spiffs' partition (16 KB)
+#define CHAN_HIST_SECTORS  4
+#define CHAN_HIST_SLOTS    48         // 48 half-hour slots per 24 hours (48 * 30 min = 1440 min = 24h)
+#define CHAN_HIST_CHANS    13         // Wi-Fi 2.4 GHz channels 1..13
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+#define CHAN_HIST_5G_CHANS 25         // Wi-Fi 5 GHz channels (UNII-1, 2, 2e, 3)
+
+static const uint8_t CHAN_HIST_5G_LIST[CHAN_HIST_5G_CHANS] = {
+    36, 40, 44, 48,
+    52, 56, 60, 64,
+    100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+    149, 153, 157, 161, 165
+};
+
+struct Channel5gSummary {
+    uint8_t airtime_pct;        // 0..100% average airtime
+    uint8_t unique_transmitters;// 0..255 average unique MACs
+};
+#endif
 
 struct ChannelMetricsSummary {
     uint8_t airtime_pct;        // 0..100% average airtime
@@ -28,13 +43,16 @@ struct ChannelSlotRecord {
     uint8_t  transmitted;       // 1 = successfully submitted to worker, 0 = pending transmission
     uint8_t  sample_count;      // number of cycles averaged in this 30-min slot
     uint8_t  valid;             // 1 = slot contains valid data, 0 = empty
-    uint8_t  reserved;          // padding
+    uint8_t  has_5g;            // 1 = slot contains 5 GHz channel averages, 0 = 2.4 GHz only
     uint16_t ble_unique_devices;// unique BLE devices count (max in 30-min slot)
     uint16_t ble_random_macs;   // random BLE MACs count (max in 30-min slot)
     uint16_t classic_devices;   // classic Bluetooth devices count (max in 30-min slot)
     uint16_t battery_mv;        // battery voltage in mV (or 0 if none)
-    uint16_t max_airtime_pct;   // overall max airtime percentage across 13 channels
+    uint16_t max_airtime_pct;   // overall max airtime percentage across scanned channels
     ChannelMetricsSummary channels[CHAN_HIST_CHANS]; // 13 channels (index 0 for Ch 1 .. index 12 for Ch 13)
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+    Channel5gSummary channels_5g[CHAN_HIST_5G_CHANS]; // 25 5 GHz channels
+#endif
 };
 
 struct ChannelHistoryHeader {
@@ -60,7 +78,7 @@ public:
 
         ChannelHistoryHeader hdr;
         if (esp_partition_read(part, CHAN_HIST_OFFSET, &hdr, sizeof(hdr)) != ESP_OK ||
-            hdr.magic != CHAN_HIST_MAGIC || hdr.version != 3 || hdr.slot_count != CHAN_HIST_SLOTS) {
+            hdr.magic != CHAN_HIST_MAGIC || hdr.version != 4 || hdr.slot_count != CHAN_HIST_SLOTS) {
             Serial.println(F("[ChannelHistory] Formatting clean 48-slot 30-min history buffer in flash..."));
             memset(_slots, 0, sizeof(_slots));
             saveToFlash();
@@ -139,6 +157,19 @@ public:
                             if (cm.airtime_pct > slot.max_airtime_pct) {
                                 slot.max_airtime_pct = cm.airtime_pct;
                             }
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                        } else {
+                            int8_t idx5g = find5gIndex(it.channel);
+                            if (idx5g >= 0) {
+                                slot.has_5g = 1;
+                                auto &c5 = slot.channels_5g[idx5g];
+                                c5.airtime_pct = (uint8_t)round(it.airtime_pct);
+                                c5.unique_transmitters = (it.unique_transmitters > 255) ? 255 : (uint8_t)it.unique_transmitters;
+                                if (c5.airtime_pct > slot.max_airtime_pct) {
+                                    slot.max_airtime_pct = c5.airtime_pct;
+                                }
+                            }
+#endif
                         }
                     }
                     slot.sample_count = 1;
@@ -157,6 +188,19 @@ public:
                             if (cm.airtime_pct > slot.max_airtime_pct) {
                                 slot.max_airtime_pct = cm.airtime_pct;
                             }
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                        } else {
+                            int8_t idx5g = find5gIndex(it.channel);
+                            if (idx5g >= 0) {
+                                slot.has_5g = 1;
+                                auto &c5 = slot.channels_5g[idx5g];
+                                c5.airtime_pct = (uint8_t)(((uint32_t)c5.airtime_pct * n + (uint32_t)round(it.airtime_pct)) / nextN);
+                                c5.unique_transmitters = (uint8_t)(((uint32_t)c5.unique_transmitters * n + (it.unique_transmitters > 255 ? 255 : it.unique_transmitters)) / nextN);
+                                if (c5.airtime_pct > slot.max_airtime_pct) {
+                                    slot.max_airtime_pct = c5.airtime_pct;
+                                }
+                            }
+#endif
                         }
                     }
                     slot.sample_count = nextN;
@@ -174,6 +218,7 @@ public:
         } else {
             // New 30-minute interval: reset slot and populate initial measurement
             slot.valid = 1;
+            slot.has_5g = 0;
             slot.timestamp = slotTs;
             slot.relative_sec = uptimeSec;
             slot.sample_count = items.empty() ? 0 : 1;
@@ -184,6 +229,9 @@ public:
             slot.battery_mv = batteryMv;
             slot.max_airtime_pct = 0;
             memset(slot.channels, 0, sizeof(slot.channels));
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+            memset(slot.channels_5g, 0, sizeof(slot.channels_5g));
+#endif
 
             if (!items.empty()) {
                 for (const auto &it : items) {
@@ -200,6 +248,19 @@ public:
                         if (cm.airtime_pct > slot.max_airtime_pct) {
                             slot.max_airtime_pct = cm.airtime_pct;
                         }
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                    } else {
+                        int8_t idx5g = find5gIndex(it.channel);
+                        if (idx5g >= 0) {
+                            slot.has_5g = 1;
+                            auto &c5 = slot.channels_5g[idx5g];
+                            c5.airtime_pct = (uint8_t)round(it.airtime_pct);
+                            c5.unique_transmitters = (it.unique_transmitters > 255) ? 255 : (uint8_t)it.unique_transmitters;
+                            if (c5.airtime_pct > slot.max_airtime_pct) {
+                                slot.max_airtime_pct = c5.airtime_pct;
+                            }
+                        }
+#endif
                     }
                 }
             }
@@ -243,8 +304,12 @@ public:
         Serial.printf("[ChannelHistory] Submitting %u pending 30-min channel records to worker...\n",
                       (unsigned)pendingIndices.size());
 
-        // Batch up to 6 slots per HTTP POST to conserve memory
-        const size_t batchSize = 6;
+        // Batch up to 2 slots when 5 GHz channels are present (or 6 for 2.4 GHz only) to fit TLS record budget
+        bool any5g = false;
+        for (uint8_t idx : pendingIndices) {
+            if (_slots[idx].has_5g) { any5g = true; break; }
+        }
+        const size_t batchSize = any5g ? 2 : 6;
         for (size_t b = 0; b < pendingIndices.size(); b += batchSize) {
             size_t endIdx = std::min(b + batchSize, pendingIndices.size());
 
@@ -284,6 +349,20 @@ public:
                     rh.add(cm.rssi_hist[2]);
                     rh.add(cm.rssi_hist[3]);
                 }
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+                if (slot.has_5g) {
+                    for (uint8_t i5 = 0; i5 < CHAN_HIST_5G_CHANS; i5++) {
+                        const auto &c5 = slot.channels_5g[i5];
+                        JsonObject co = chArr.add<JsonObject>();
+                        co["channel"] = CHAN_HIST_5G_LIST[i5];
+                        co["airtime_pct"] = c5.airtime_pct;
+                        co["unique_transmitters"] = c5.unique_transmitters;
+                        co["mgmt_frames"] = 0;
+                        co["data_frames"] = 0;
+                        co["ctrl_frames"] = 0;
+                    }
+                }
+#endif
             }
 
             String payload;
@@ -326,12 +405,15 @@ public:
         const esp_partition_t *part = getPartition();
         if (!part) return;
 
-        // Erase 3 sectors (0x1000 to 0x3FFF = 12288 bytes)
+        static_assert(sizeof(ChannelHistoryHeader) + sizeof(_slots) <= CHAN_HIST_SECTORS * 4096,
+                      "ChannelHistory exceeds allocated flash sectors");
+
+        // Erase 4 sectors (0x1000 to 0x4FFF = 16384 bytes)
         esp_partition_erase_range(part, CHAN_HIST_OFFSET, CHAN_HIST_SECTORS * 4096);
 
         ChannelHistoryHeader hdr;
         hdr.magic = CHAN_HIST_MAGIC;
-        hdr.version = 3;
+        hdr.version = 4;
         hdr.slot_count = CHAN_HIST_SLOTS;
         hdr.reserved = 0;
 
@@ -341,6 +423,15 @@ public:
 
 private:
     ChannelSlotRecord _slots[CHAN_HIST_SLOTS];
+
+#if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
+    static int8_t find5gIndex(uint8_t ch) {
+        for (uint8_t i = 0; i < CHAN_HIST_5G_CHANS; i++) {
+            if (CHAN_HIST_5G_LIST[i] == ch) return (int8_t)i;
+        }
+        return -1;
+    }
+#endif
 
     ChannelHistoryManager() {
         memset(_slots, 0, sizeof(_slots));

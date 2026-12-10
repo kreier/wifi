@@ -80,20 +80,33 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
       .bind(stationId, startOfYesterday, endOfYesterday)
       .all<{ timestamp: number; channels_json: string }>();
 
+      const channels5g = [
+        36, 40, 44, 48, 52, 56, 60, 64,
+        100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
+        149, 153, 157, 161, 165
+      ];
       const chanBySlot: Record<number, number[]> = {};
       for (const r of (chanRes.results || [])) {
         const slotIdx = Math.min(47, Math.max(0, Math.floor((r.timestamp - startOfYesterday) / 1800)));
-        if (!chanBySlot[slotIdx]) {
-          chanBySlot[slotIdx] = new Array(13).fill(0);
-        }
         try {
           const arr = JSON.parse(r.channels_json);
           if (Array.isArray(arr)) {
+            const rowHas5g = arr.some(item => (item.c ?? item.channel) > 14);
+            if (!chanBySlot[slotIdx]) {
+              chanBySlot[slotIdx] = new Array(rowHas5g ? 13 + channels5g.length : 13).fill(0);
+            } else if (rowHas5g && chanBySlot[slotIdx].length === 13) {
+              chanBySlot[slotIdx] = chanBySlot[slotIdx].concat(new Array(channels5g.length).fill(0));
+            }
             for (const item of arr) {
               const ch = item.c ?? item.channel;
               const air = Number(item.a ?? item.airtime_pct ?? 0);
               if (ch >= 1 && ch <= 13 && air > chanBySlot[slotIdx][ch - 1]) {
                 chanBySlot[slotIdx][ch - 1] = air;
+              } else if (ch > 14) {
+                const idx5 = channels5g.indexOf(ch);
+                if (idx5 >= 0 && air > chanBySlot[slotIdx][13 + idx5]) {
+                  chanBySlot[slotIdx][13 + idx5] = air;
+                }
               }
             }
           }

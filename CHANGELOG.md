@@ -15,6 +15,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-12-10
+
+### Added & Fixed (Dual-Band 2.4 GHz + 5 GHz Spectrum Support & ESP32-C5 Flash/Boot)
+- **ESP32-C5 Dual-Band 2.4 GHz + 5 GHz Scanning & Promiscuous Channel Analysis (`wifi_scanner.h`, `channel_analyzer.h`, `channel_history.h`, `spool_manager.h`, `app_main.h`)**:
+  - Explicitly enabled `WiFi.setBandMode(WIFI_BAND_MODE_AUTO)` on `SOC_WIFI_SUPPORT_5G` targets (`ESP32-C5`) for scanning, probing, and promiscuous channel sweeps, logging separate `2.4 GHz` and `5 GHz` AP counts and reserving survey capacity so dense 2.4 GHz environments do not evict 5 GHz APs.
+  - Extended `ChannelAnalyzer` on 5 GHz-capable boards to sweep 25 standard 5 GHz channels (UNII-1/2/2e/3: `36–64`, `100–144`, `149–165`) alongside 2.4 GHz channels `1–13`, skipping disallowed regulatory channels gracefully.
+  - Added Wi-Fi 5 (`802.11ac` / `WIFI_5`) and Wi-Fi 2 (`802.11a` / `WIFI_2`) PHY detection, 5 GHz channel averages in `ChannelHistoryManager` (Sectors 1–4, 16 KB), and band detection in `SpoolManager`.
+  - Fixed pre-init GPIO 5 warning (`AppMain::_led(-1)` / `LedController::_initialized`), pre-init `WiFi.disconnect()` `ESP_ERR_WIFI_NOT_INIT` logs, and `BOARD_ESP32C5` `has_802154 = true`.
+- **ESP32-C5 Build & Bootloader Offset (`0x2000`) (`platformio.ini`, `build-release.yml`, `index.ts`, `frontend.ts`, `docs/manifest*.json`)**:
+  - Switched `[env:esp32c5]` to `pioarduino` `55.03.312-1` (`Arduino-ESP32 3.3.12` / `ESP-IDF v5.5.5`), removing `lib_ignore = BluetoothSerial` so `bt` NimBLE headers remain intact.
+  - Fixed ESP32-C5 2nd-stage bootloader flash offset from `0x0` to `0x2000` (`8192`) across all Web Flasher manifests, Worker `/manifest*.json` routes, `frontend.ts`, and `build-release.yml`.
+- **Backend & Web Dashboard 5 GHz Visualization (`telemetry.ts`, `cron.ts`, `db.ts`, `frontend.ts`)**:
+  - Updated `telemetry.ts` and `cron.ts` to index both 2.4 GHz (`1–13`) and 5 GHz (`36–165`) airtime into `daily_30min_summaries.channel_max_airtime` and raised scan duration ceiling to `30000 ms`.
+  - Added 5 GHz channel view filters (`2.4 GHz Combined`, `5 GHz Combined`, `5 GHz Non-DFS`, `5 GHz Individual`), 5 GHz rows in the 24h spectrum heatmap, a dedicated 5 GHz 7/14/28-day historical heatmap matrix, `2.4 GHz` / `5 GHz` band pills, `Wi-Fi 5 (ac)` badges, and a Survey band filter.
+
+---
+
 ## [1.2.2] - 2026-12-04
 
 ### Fixed & Improved (Web UI)
