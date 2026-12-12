@@ -158,6 +158,15 @@ public:
 #if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
         WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
 #endif
+        // Must reside in RAM (not static const in flash): ESP32-C5 wifi_set_country() mutates fields in-place
+        wifi_country_t vnCountry = {
+            .cc = "VN",
+            .schan = 1,
+            .nchan = 13,
+            .max_tx_power = 20,
+            .policy = WIFI_COUNTRY_POLICY_MANUAL
+        };
+        esp_wifi_set_country(&vnCountry);
         WiFi.disconnect();
         delay(50);
 

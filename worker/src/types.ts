@@ -44,6 +44,7 @@ export interface StationRemoteConfigPayload {
   config_version?: number;
   station_id?: string;
   description?: string;
+  power_mode?: number;
   networks: MonitoredNetworkItem[];
 }
 
@@ -346,6 +347,7 @@ export interface I154LatestRecord {
   channels_json: string;
   nodes_json?: string | null;
   matter_mdns_json?: string | null;
+  discovered_nodes_json?: string | null;
 }
 
 export interface Discovered154NodeRecord {

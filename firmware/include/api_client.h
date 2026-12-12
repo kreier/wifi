@@ -226,6 +226,13 @@ public:
             }
         }
 
+        if (cfgDoc["power_mode"].is<int>()) {
+            int pm = cfgDoc["power_mode"].as<int>();
+            if (pm >= 0 && pm <= 3) {
+                config.power_mode = (uint8_t)pm;
+            }
+        }
+
         configMgr.saveConfig(config);
         outAppliedVersion = cfgDoc["config_version"] | (respDoc["config_version"] | 1);
         Serial.printf("[ConfigSync] Applied encrypted remote config v%d (station='%s', networks=%u)\n",
@@ -241,6 +248,7 @@ public:
         plainDoc["config_version"] = configVersion;
         plainDoc["station_id"] = config.station_id;
         plainDoc["description"] = config.station_desc;
+        plainDoc["power_mode"] = config.power_mode;
         JsonArray nets = plainDoc["networks"].to<JsonArray>();
         for (uint8_t i = 0; i < config.network_count && i < MAX_MONITORED_NETWORKS; i++) {
             if (strlen(config.networks[i].ssid) == 0) continue;

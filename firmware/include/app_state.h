@@ -12,6 +12,14 @@ struct WifiNetworkConfig {
     char password[65];
 };
 
+// Power operating modes (selectable in Captive Portal or remotely via Web UI)
+enum PowerMode : uint8_t {
+    POWER_AUTO = 0,            // Auto via battery ADC (<= 4.2V) or Power Bank Keep-Alive
+    POWER_DEEP_SLEEP_30M = 1,  // Mode 0: Ultra-Low Power (Deep Sleep, 30-min cycle)
+    POWER_LIGHT_SLEEP_10M = 2, // Mode 1: Balanced Battery (Light Sleep, 10-min cycle)
+    POWER_ALWAYS_ON_2M = 3     // Mode 2: Always-On USB/AC (2-min subcycles, no sleep)
+};
+
 struct AppConfig {
     char station_id[64];
     char station_desc[128];
@@ -22,6 +30,8 @@ struct AppConfig {
     bool is_configured;
     bool is_canary;           // Canary / Beta release track enrollment flag
     bool powerbank_keepalive; // Wake up 120ms every 20s during light sleep and switch to energy-preserving mode
+    bool light_sleep_enabled; // Enable hardware Light Sleep between cycles when on battery (default: true)
+    uint8_t power_mode;       // PowerMode enum (0=Auto, 1=DeepSleep 30m, 2=LightSleep 10m, 3=AlwaysOn 2m)
     bool backup_enabled;      // Failover to backup hotspot if primary Wi-Fi has no internet
     char backup_ssid[33];     // Backup SSID (default: "S24")
     char backup_pass[65];     // Backup Password (default: "12345678")
@@ -37,6 +47,8 @@ struct AppConfig {
         is_configured = false;
         is_canary = false;
         powerbank_keepalive = false;
+        light_sleep_enabled = true;
+        power_mode = POWER_AUTO;
         backup_enabled = false;
         strncpy(backup_ssid, "S24", sizeof(backup_ssid) - 1);
         strncpy(backup_pass, "12345678", sizeof(backup_pass) - 1);

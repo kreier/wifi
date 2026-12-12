@@ -21,10 +21,16 @@
 
 #define MEASUREMENT_INTERVAL_SEC 600 // 10 minutes
 
+// RTC memory survives Deep Sleep wakes (Mode 0)
+RTC_DATA_ATTR static uint64_t s_rtcLastDailyCheckEpoch = 0;
+RTC_DATA_ATTR static uint64_t s_rtcLastOtaCheckEpoch = 0;
+RTC_DATA_ATTR static uint64_t s_rtcLastActiveBleEpoch = 0;
+RTC_DATA_ATTR static uint8_t  s_rtcBlePassive10mCount = 0;
+RTC_DATA_ATTR static uint32_t s_rtcBatteryCycleCount = 0;
+
 class AppMain {
 public:
-    AppMain() : _led(-1), _portal(_configMgr, _led), _lastDailyCheckEpoch(0),
-                _lastOtaCheckEpoch(0), _lastActiveBleEpoch(0) {}
+    AppMain() : _led(-1), _portal(_configMgr, _led) {}
 
     void applyLedProfile() {
         _led.setRgbPin(_config.hw.rgb_led_pin);
@@ -52,7 +58,9 @@ public:
         Serial.printf(" kreier/wifi Unified Firmware v%s (%s)\n", FIRMWARE_VERSION, _config.hw.board_name);
         Serial.printf(" Target LED: GPIO %d (RGB: %d) | Battery Pin: GPIO %d\n",
                       _config.hw.status_led_pin, _config.hw.rgb_led_pin, _config.hw.battery_pin);
+        Serial.printf(" Power Mode: %s\n", powerModeName(_config.power_mode));
         Serial.printf(" Power Bank Keep-Alive: %s\n", _config.powerbank_keepalive ? "ENABLED (120ms Wi-Fi/20s)" : "DISABLED");
+        Serial.printf(" Light Sleep (Battery): %s\n", _config.light_sleep_enabled ? "ENABLED" : "DISABLED");
         Serial.printf(" Backup Internet: %s (SSID: %s)\n", _config.backup_enabled ? "ENABLED" : "DISABLED", _config.backup_ssid);
 #if defined(BOARD_HAS_PSRAM)
         Serial.printf(" PSRAM: %s (%u KB free)\n", psramFound() ? "ENABLED" : "NONE", (unsigned)(ESP.getFreePsram() / 1024));
@@ -65,6 +73,17 @@ public:
             openSetupPortal(120, false);
         }
 
+        // If woken from Deep Sleep by BOOT button, open captive portal immediately
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6)
+        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
+            handleBootWakePortal();
+        }
+#else
+        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT0) {
+            handleBootWakePortal();
+        }
+#endif
+
         // Attempt zero-trust token registration if needed
         ensureDeviceRegistered();
     }
@@ -74,23 +93,36 @@ public:
 
         // 1. Read battery voltage and determine power mode
         uint16_t batteryMv = BatteryReader::readBatteryMilliVolts(_config.hw);
-        // Automatic energy-preserving switch: if powerbank_keepalive is enabled, system is on a power bank
-        bool onBattery = (_config.hw.battery_pin >= 0 && batteryMv > 0 && batteryMv <= 4200) || _config.powerbank_keepalive;
+        bool useDeepSleep = (_config.power_mode == POWER_DEEP_SLEEP_30M);
+        bool onBattery = false;
+        if (_config.power_mode == POWER_DEEP_SLEEP_30M || _config.power_mode == POWER_LIGHT_SLEEP_10M) {
+            onBattery = true;
+        } else if (_config.power_mode == POWER_ALWAYS_ON_2M) {
+            onBattery = false;
+        } else {
+            // POWER_AUTO: Automatic switch via battery ADC (<= 4.2V) or Power Bank Keep-Alive
+            onBattery = (_config.hw.battery_pin >= 0 && batteryMv > 0 && batteryMv <= 4200) || _config.powerbank_keepalive;
+        }
 
-        uint32_t targetIntervalSec = onBattery ? 600 : 120; // 10m on battery/power bank, 2m if powered (> 4.2V without keepalive)
+        uint32_t targetIntervalSec = useDeepSleep ? 1800 : (onBattery ? 600 : 120);
         bool is10mBoundary = false;
         bool is30mBoundary = false;
 
-        if (onBattery) {
+        if (useDeepSleep) {
+            is10mBoundary = true;
+            is30mBoundary = true;
+            Serial.printf("\n>>> [Mode 0: Deep Sleep 30m | Bat: %u mV] Starting 30-Min Cycle #%u <<<\n",
+                          batteryMv, (unsigned)s_rtcBatteryCycleCount);
+        } else if (onBattery) {
             // Every cycle on battery or power bank is a 10-minute cycle
             is10mBoundary = true;
-            is30mBoundary = (_batteryCycleCount % 3 == 0);
+            is30mBoundary = (s_rtcBatteryCycleCount % 3 == 0);
             if (_config.powerbank_keepalive && (_config.hw.battery_pin < 0 || batteryMv > 4200)) {
                 Serial.printf("\n>>> [Power Bank Energy Preserving Mode: Keep-Alive 20s] Starting 10-Min Cycle #%u (30-Min Cadence: %s) <<<\n",
-                              (unsigned)_batteryCycleCount, is30mBoundary ? "YES" : "NO");
+                              (unsigned)s_rtcBatteryCycleCount, is30mBoundary ? "YES" : "NO");
             } else {
-                Serial.printf("\n>>> [Battery Mode: %u mV] Starting 10-Min Cycle #%u (30-Min Cadence: %s) <<<\n",
-                              batteryMv, (unsigned)_batteryCycleCount, is30mBoundary ? "YES" : "NO");
+                Serial.printf("\n>>> [Mode 1: Battery %u mV] Starting 10-Min Cycle #%u (30-Min Cadence: %s) <<<\n",
+                              batteryMv, (unsigned)s_rtcBatteryCycleCount, is30mBoundary ? "YES" : "NO");
             }
         } else {
             // Powered mode: 2-minute cycle, accumulating into 10-minute interval
@@ -145,20 +177,20 @@ public:
         // Passive 10-min scans save battery/airtime; Active scan runs on boot + hourly to enrich SCAN_RSP names & TX Power
         {
             uint64_t nowEpoch = _ntp.getCurrentEpoch();
-            bool shouldRunActiveBle = (_lastActiveBleEpoch == 0) ||
-                                      (nowEpoch > 1700000000 && nowEpoch >= _lastActiveBleEpoch + 3600) ||
-                                      (_blePassive10mCount >= 6);
-            bool runActiveNow = shouldRunActiveBle && (is10mBoundary || _lastActiveBleEpoch == 0);
+            bool shouldRunActiveBle = (s_rtcLastActiveBleEpoch == 0) ||
+                                      (nowEpoch > 1700000000 && nowEpoch >= s_rtcLastActiveBleEpoch + 3600) ||
+                                      (s_rtcBlePassive10mCount >= 6);
+            bool runActiveNow = shouldRunActiveBle && (is10mBoundary || s_rtcLastActiveBleEpoch == 0);
             _led.setColor(0, 0, 48);
             _led.setSolid(true);
             BluetoothScanResult btScan = BluetoothScanner::performScan(runActiveNow ? 5 : 4, 2000, runActiveNow);
             _led.setOff();
             accumulateBt(btScan);
             if (runActiveNow) {
-                _lastActiveBleEpoch = (nowEpoch > 1700000000) ? nowEpoch : 1;
-                _blePassive10mCount = 0;
+                s_rtcLastActiveBleEpoch = (nowEpoch > 1700000000) ? nowEpoch : 1;
+                s_rtcBlePassive10mCount = 0;
             } else if (is10mBoundary) {
-                _blePassive10mCount++;
+                s_rtcBlePassive10mCount++;
             }
         }
 
@@ -232,8 +264,9 @@ public:
             if (ntpConnected) {
                 _ntp.syncTime();
                 uint64_t ntpEpoch = _ntp.getCurrentEpoch();
-                if (_lastOtaCheckEpoch == 0 || (ntpEpoch >= _lastOtaCheckEpoch + 3600)) {
-                    _lastOtaCheckEpoch = ntpEpoch;
+                if ((s_rtcLastOtaCheckEpoch == 0 || (ntpEpoch >= s_rtcLastOtaCheckEpoch + 3600)) &&
+                    (psramFound() || ESP.getMaxAllocHeap() >= 32768)) {
+                    s_rtcLastOtaCheckEpoch = ntpEpoch;
                     bool updating = OtaManager::checkForUpdate(_config.worker_url, _config.station_id,
                                                                FIRMWARE_VERSION, _config.hw,
                                                                &_config.is_canary, &_configMgr);
@@ -250,7 +283,7 @@ public:
         bool shouldProbeSpeed = onBattery ? is30mBoundary : true;
         std::vector<NetworkMeasurement> measurements;
         std::vector<NetworkDiagnostics> dailyDiags;
-        bool shouldRunDaily = (_lastDailyCheckEpoch == 0 || (currentEpoch > _lastDailyCheckEpoch + 86400));
+        bool shouldRunDaily = (s_rtcLastDailyCheckEpoch == 0 || (currentEpoch > s_rtcLastDailyCheckEpoch + 86400));
 
         if (shouldProbeSpeed) {
             for (uint8_t idx : visibleMonitoredIndices) {
@@ -264,7 +297,7 @@ public:
                 delay(200);
             }
             if (shouldRunDaily && !dailyDiags.empty()) {
-                _lastDailyCheckEpoch = currentEpoch;
+                s_rtcLastDailyCheckEpoch = currentEpoch;
             }
         } else {
             Serial.println(F("[Main] Skipping station latency probing to conserve battery (30-min cadence)."));
@@ -375,20 +408,22 @@ public:
         clearRamAccumulators();
 
         if (onBattery) {
-            _batteryCycleCount++;
+            s_rtcBatteryCycleCount++;
         } else {
             _usbSubcycle = 0;
             _powered10mCount++;
         }
 
-        // Calculate sleep duration and enter Light Sleep
+        // Calculate sleep duration and enter Deep Sleep (Mode 0) or Light Sleep / Active Wait
         uint32_t elapsedMs = millis() - cycleStartMs;
         uint32_t sleepMs = 10000;
         if (elapsedMs < (targetIntervalSec * 1000)) {
             sleepMs = (targetIntervalSec * 1000) - elapsedMs;
         }
 
-        if (enterLightSleep(sleepMs, onBattery)) {
+        if (_config.power_mode == POWER_DEEP_SLEEP_30M) {
+            enterDeepSleep(sleepMs);
+        } else if (enterLightSleep(sleepMs, onBattery && _config.light_sleep_enabled)) {
             handleBootWakePortal();
         }
     }
@@ -589,9 +624,18 @@ private:
                                   const std::vector<uint8_t> &visibleMonitoredIndices,
                                   bool backupApVisible) {
         bool uploadSuccess = false;
+        bool btMemReleased = false;
 
         // Lambda to execute upload and OTA check once connected to an AP
         auto doUpload = [&](const char *apName) -> bool {
+            if (!psramFound() && ESP.getMaxAllocHeap() < 24576 && !btMemReleased) {
+                Serial.printf("[Main] Low contiguous heap (free=%u, maxAlloc=%u); releasing BT controller memory for TLS...\n",
+                              (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+                BluetoothScanner::releaseControllerMemory();
+                btMemReleased = true;
+                delay(50);
+            }
+
             if (!_configMgr.hasDeviceToken()) {
                 ensureDeviceRegistered();
             }
@@ -605,9 +649,29 @@ private:
             // 1. Transmit current cycle first, freeing each heavy vector immediately to maximize contiguous heap
             TelemetryResponseFlags respFlags;
             bool ok = false;
-            {
-                String corePayload = serializeCycleJson(cycle, true, false, false, false);
+            bool splitCore = (!psramFound() || ESP.getMaxAllocHeap() < 32768);
+            if (!splitCore) {
+                String corePayload = serializeCycleJson(cycle, true, false, false, false, true, true);
                 ok = ApiClient::uploadTelemetry(_config.worker_url, token, corePayload, &respFlags);
+            } else {
+                {
+                    String measPayload = serializeCycleJson(cycle, true, false, false, false, false, false);
+                    ok = ApiClient::uploadTelemetry(_config.worker_url, token, measPayload, &respFlags);
+                }
+                if (ok) {
+                    releaseVector(cycle.measurements);
+                    if (cycle.has_channel_utilization && !cycle.channel_utilization.empty()) {
+                        String chanPayload = serializeCycleJson(cycle, false, false, false, false, true, false);
+                        ApiClient::uploadTelemetry(_config.worker_url, token, chanPayload);
+                        releaseVector(cycle.channel_utilization);
+                    }
+                    if (cycle.has_bluetooth) {
+                        String btPayload = serializeCycleJson(cycle, false, false, false, false, false, true);
+                        ApiClient::uploadTelemetry(_config.worker_url, token, btPayload);
+                        releaseVector(cycle.bluetooth.ble_devices);
+                        releaseVector(cycle.bluetooth.classic_devices);
+                    }
+                }
             }
 
             auto uploadPart = [&](bool sur, bool diag, bool rad) {
@@ -685,8 +749,8 @@ private:
                 }
 
                 // 4. Check for OTA firmware updates once telemetry heap is freed
-                if (_lastOtaCheckEpoch == 0 || (currentEpoch >= _lastOtaCheckEpoch + 3600)) {
-                    _lastOtaCheckEpoch = currentEpoch;
+                if (s_rtcLastOtaCheckEpoch == 0 || (currentEpoch >= s_rtcLastOtaCheckEpoch + 3600)) {
+                    s_rtcLastOtaCheckEpoch = currentEpoch;
                     OtaManager::checkForUpdate(_config.worker_url, _config.station_id,
                                                FIRMWARE_VERSION, _config.hw,
                                                &_config.is_canary, &_configMgr);
@@ -742,12 +806,18 @@ private:
             }
         }
 
+        if (btMemReleased) {
+            Serial.println(F("[Main] Restarting to restore Bluetooth controller memory after TLS upload..."));
+            delay(200);
+            ESP.restart();
+        }
         return uploadSuccess;
     }
 
     String serializeCycleJson(const CycleTelemetry &cycle, bool includeCore = true,
                               bool includeSurvey = true, bool includeDiag = true,
-                              bool includeRadio154 = true) {
+                              bool includeRadio154 = true, bool includeChan = true,
+                              bool includeBt = true) {
         JsonDocument doc;
         doc["station_id"] = cycle.station_id;
         doc["timestamp"] = cycle.timestamp;
@@ -823,7 +893,7 @@ private:
             }
         }
 
-        if (includeCore && cycle.has_channel_utilization) {
+        if (includeChan && cycle.has_channel_utilization) {
             JsonArray arrChan = doc["channel_utilization"].to<JsonArray>();
             for (const auto &item : cycle.channel_utilization) {
                 JsonObject co = arrChan.add<JsonObject>();
@@ -841,7 +911,7 @@ private:
             }
         }
 
-        if (includeCore && cycle.has_bluetooth) {
+        if (includeBt && cycle.has_bluetooth) {
             JsonObject bt = doc["bluetooth"].to<JsonObject>();
             bt["scan_duration_ms"] = cycle.bluetooth.scan_duration_ms;
             bt["scan_mode"] = cycle.bluetooth.scan_mode;
@@ -1046,6 +1116,39 @@ private:
         return false;
     }
 
+    static const char* powerModeName(uint8_t mode) {
+        switch (mode) {
+            case POWER_DEEP_SLEEP_30M:  return "Mode 0: Deep Sleep (30m)";
+            case POWER_LIGHT_SLEEP_10M: return "Mode 1: Light Sleep (10m)";
+            case POWER_ALWAYS_ON_2M:    return "Mode 2: Always-On (2m)";
+            case POWER_AUTO:
+            default:                    return "Auto (ADC / Keep-Alive)";
+        }
+    }
+
+    void enterDeepSleep(uint32_t sleepDurationMs) {
+        if (WiFi.getMode() != WIFI_MODE_NULL) {
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+        }
+        _led.setOff();
+
+        Serial.printf("[Main] Entering Deep Sleep for %u seconds (30-min cycle, BOOT pin %d wakes)...\n",
+                      (unsigned)(sleepDurationMs / 1000), BOOT_BUTTON_PIN);
+        Serial.flush();
+
+        uint64_t sleepUs = ((uint64_t)sleepDurationMs) * 1000ULL;
+        esp_sleep_enable_timer_wakeup(sleepUs);
+
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6)
+        esp_deep_sleep_enable_gpio_wakeup(1ULL << BOOT_BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW);
+#else
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)BOOT_BUTTON_PIN, 0);
+#endif
+
+        esp_deep_sleep_start();
+    }
+
     bool enterLightSleep(uint32_t sleepDurationMs, bool useHardwareSleep) {
         if (WiFi.getMode() != WIFI_MODE_NULL) {
             WiFi.disconnect(true);
@@ -1054,7 +1157,7 @@ private:
         _led.setOff();
 
         if (!useHardwareSleep) {
-            Serial.printf("[Main] Powered wait for %u seconds (Light Sleep disabled on USB/AC)...\n",
+            Serial.printf("[Main] Active wait for %u seconds (Light Sleep disabled)...\n",
                           (unsigned)(sleepDurationMs / 1000));
             Serial.flush();
             uint32_t waitStart = millis();
@@ -1173,14 +1276,9 @@ private:
     LedController _led;
     CaptivePortalManager _portal;
     NtpSyncManager _ntp;
-    uint64_t _lastDailyCheckEpoch;
-    uint64_t _lastOtaCheckEpoch;
-    uint64_t _lastActiveBleEpoch;
-    uint8_t  _blePassive10mCount = 0;
 
     // Power-aware measurement matrix state & RAM accumulators
     bool _configDirtyToReport = false;
-    uint32_t _batteryCycleCount = 0;
     uint8_t  _usbSubcycle = 0;
     uint32_t _powered10mCount = 0;
     std::vector<SurveyItem> _ramSurvey;

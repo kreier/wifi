@@ -45,6 +45,8 @@ export class Database {
       "ALTER TABLE station_latest_bluetooth ADD COLUMN ble_5_count INTEGER DEFAULT 0",
       "ALTER TABLE station_latest_bluetooth ADD COLUMN ble_sensors INTEGER DEFAULT 0",
       "ALTER TABLE daily_30min_summaries ADD COLUMN z154_max_pkts INTEGER DEFAULT 0",
+      "ALTER TABLE station_latest_scan ADD COLUMN discovered_aps_json TEXT",
+      "ALTER TABLE station_latest_802154 ADD COLUMN discovered_nodes_json TEXT",
       `CREATE TABLE IF NOT EXISTS station_ble_sensor_readings (
         id INTEGER PRIMARY KEY AUTOINCREMENT, station_id TEXT NOT NULL, timestamp INTEGER NOT NULL,
         mac TEXT NOT NULL, name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
@@ -64,13 +66,8 @@ export class Database {
       `CREATE TABLE IF NOT EXISTS station_latest_802154 (
         station_id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, scan_duration_ms INTEGER,
         zigbee_count INTEGER NOT NULL DEFAULT 0, thread_count INTEGER NOT NULL DEFAULT 0,
-        total_packets INTEGER NOT NULL DEFAULT 0, channels_json TEXT NOT NULL, nodes_json TEXT, matter_mdns_json TEXT
-      )`,
-      `CREATE TABLE IF NOT EXISTS station_discovered_154_nodes (
-        station_id TEXT NOT NULL, node_key TEXT NOT NULL, proto TEXT NOT NULL,
-        channel INTEGER NOT NULL, pan_id TEXT, src TEXT, dst TEXT, frame_type TEXT,
-        rssi INTEGER, lqi INTEGER, total_packets INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL,
-        PRIMARY KEY (station_id, node_key)
+        total_packets INTEGER NOT NULL DEFAULT 0, channels_json TEXT NOT NULL, nodes_json TEXT,
+        matter_mdns_json TEXT, discovered_nodes_json TEXT
       )`,
       `CREATE TABLE IF NOT EXISTS station_ble_sensor_names (
         station_id TEXT NOT NULL, mac TEXT NOT NULL, custom_name TEXT NOT NULL, updated_at INTEGER NOT NULL,
@@ -120,7 +117,6 @@ export class Database {
       this.db.prepare("UPDATE measurements SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_latest_measurements SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_latest_scan SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE station_discovered_aps SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_channel_scans SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_network_diagnostics SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE daily_summaries SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
@@ -134,7 +130,6 @@ export class Database {
       this.db.prepare("UPDATE station_latest_ble_sensors SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_802154_scans SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_latest_802154 SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
-      this.db.prepare("UPDATE station_discovered_154_nodes SET station_id = ? WHERE station_id = ?").bind(newId, oldId),
       this.db.prepare("UPDATE station_ble_sensor_names SET station_id = ? WHERE station_id = ?").bind(newId, oldId)
     ];
     try {
@@ -301,6 +296,34 @@ export class Database {
     return measurements.length;
   }
 
+  parseDiscoveredApsJson(raw?: string | null): InactiveSurveyRecord[] {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const list: InactiveSurveyRecord[] = [];
+      for (const ap of parsed) {
+        const bssid = typeof ap?.bssid === "string" ? ap.bssid.trim().toUpperCase() : "";
+        if (!bssid) continue;
+        list.push({
+          ssid: ap.ssid ?? null,
+          bssid,
+          channel: typeof ap.channel === "number" ? ap.channel : null,
+          rssi: typeof ap.rssi === "number" ? ap.rssi : null,
+          quality: typeof ap.quality === "number" ? ap.quality : null,
+          encryption: ap.encryption ?? null,
+          phy_mode: ap.phy_mode ?? null,
+          band: ap.band ?? (typeof ap.channel === "number" && ap.channel > 14 ? "5 GHz" : "2.4 GHz"),
+          last_seen: Number(ap.last_seen) || 0
+        });
+      }
+      list.sort((a, b) => b.last_seen - a.last_seen);
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
   async saveSurveys(stationId: string, timestamp: number, surveys: ScanSurveyRecord[], scanDurationMs?: number | null): Promise<number> {
     if (surveys.length === 0) return 0;
 
@@ -309,57 +332,85 @@ export class Database {
       bssid: s.bssid ? s.bssid.trim().toUpperCase() : null
     }));
 
-    const statements: D1PreparedStatement[] = [];
+    // 1. Read existing discovered AP catalog from station_latest_scan (1 row read)
+    let existingAps: InactiveSurveyRecord[] = [];
+    try {
+      const row = await this.db
+        .prepare("SELECT discovered_aps_json FROM station_latest_scan WHERE station_id = ?")
+        .bind(stationId)
+        .first<{ discovered_aps_json?: string | null }>();
+      existingAps = this.parseDiscoveredApsJson(row?.discovered_aps_json);
+    } catch (err: any) {
+      if (String(err?.message || err || "").toLowerCase().includes("no such column")) {
+        await this.ensureC6Schema();
+      }
+    }
 
-    // 1. Snapshot the latest survey as a single compact JSON document (1 row instead of 70+ rows!)
-    statements.push(
-      this.db
+    // 2. Merge incoming APs in memory, prune >30d entries, cap at 300 (1 single row write instead of 100-300+!)
+    const cutoff30d = timestamp - (30 * 86400);
+    const apMap = new Map<string, InactiveSurveyRecord>();
+    for (const ap of existingAps) {
+      if (ap.last_seen >= cutoff30d && ap.bssid) {
+        apMap.set(ap.bssid, ap);
+      }
+    }
+    for (const s of normalizedSurveys) {
+      if (!s.bssid) continue;
+      const prev = apMap.get(s.bssid);
+      const rssi = (prev?.rssi != null && s.rssi != null)
+        ? Math.max(prev.rssi, s.rssi)
+        : (s.rssi ?? prev?.rssi ?? null);
+      const quality = (prev?.quality != null && s.quality != null)
+        ? Math.max(prev.quality, s.quality)
+        : (s.quality ?? prev?.quality ?? null);
+      apMap.set(s.bssid, {
+        ssid: s.ssid ?? prev?.ssid ?? null,
+        bssid: s.bssid,
+        channel: s.channel ?? prev?.channel ?? null,
+        rssi,
+        quality,
+        encryption: s.encryption ?? prev?.encryption ?? null,
+        phy_mode: s.phy_mode ?? prev?.phy_mode ?? null,
+        band: s.band ?? prev?.band ?? (s.channel && s.channel > 14 ? "5 GHz" : "2.4 GHz"),
+        last_seen: Math.max(timestamp, prev?.last_seen ?? 0)
+      });
+    }
+    const mergedAps = Array.from(apMap.values())
+      .sort((a, b) => b.last_seen - a.last_seen)
+      .slice(0, 300);
+
+    const runUpsert = async () => {
+      await this.db
         .prepare(`
-          INSERT INTO station_latest_scan (station_id, timestamp, scan_json, scan_duration_ms)
-          VALUES (?, ?, ?, ?)
+          INSERT INTO station_latest_scan (station_id, timestamp, scan_json, scan_duration_ms, discovered_aps_json)
+          VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(station_id) DO UPDATE SET
             timestamp = excluded.timestamp,
             scan_json = excluded.scan_json,
-            scan_duration_ms = excluded.scan_duration_ms
+            scan_duration_ms = excluded.scan_duration_ms,
+            discovered_aps_json = excluded.discovered_aps_json
         `)
-        .bind(stationId, timestamp, JSON.stringify(normalizedSurveys), scanDurationMs ?? null)
-    );
+        .bind(
+          stationId,
+          timestamp,
+          JSON.stringify(normalizedSurveys),
+          scanDurationMs ?? null,
+          JSON.stringify(mergedAps)
+        )
+        .run();
+    };
 
-    // 2. Upsert each AP into station_discovered_aps for tracking unique APs and inactive detection
-    for (const s of normalizedSurveys) {
-      if (!s.bssid) continue;
-      statements.push(
-        this.db
-          .prepare(`
-            INSERT INTO station_discovered_aps (
-              station_id, bssid, ssid, channel, rssi, quality, encryption, phy_mode, band, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(station_id, bssid) DO UPDATE SET
-              ssid = COALESCE(excluded.ssid, station_discovered_aps.ssid),
-              channel = excluded.channel,
-              rssi = MAX(COALESCE(station_discovered_aps.rssi, -120), excluded.rssi),
-              quality = MAX(COALESCE(station_discovered_aps.quality, 0), excluded.quality),
-              encryption = excluded.encryption,
-              phy_mode = excluded.phy_mode,
-              band = excluded.band,
-              last_seen = excluded.last_seen
-          `)
-          .bind(
-            stationId,
-            s.bssid,
-            s.ssid ?? null,
-            s.channel ?? null,
-            s.rssi ?? null,
-            s.quality ?? null,
-            s.encryption ?? null,
-            s.phy_mode ?? null,
-            s.band ?? (s.channel && s.channel > 14 ? "5 GHz" : "2.4 GHz"),
-            timestamp
-          )
-      );
+    try {
+      await runUpsert();
+    } catch (err: any) {
+      if (String(err?.message || err || "").toLowerCase().includes("no such column")) {
+        await this.ensureC6Schema();
+        await runUpsert();
+      } else {
+        throw err;
+      }
     }
 
-    await this.db.batch(statements);
     return surveys.length;
   }
 
@@ -388,11 +439,26 @@ export class Database {
     return fastResult.results || [];
   }
 
-  async getLatestSurveyWithTimestamp(stationId: string): Promise<{ timestamp: number | null; scan_duration_ms: number | null; surveys: ScanSurveyRecord[] }> {
-    const cached = await this.db
-      .prepare("SELECT timestamp, scan_duration_ms, scan_json FROM station_latest_scan WHERE station_id = ?")
-      .bind(stationId)
-      .first<{ timestamp: number; scan_duration_ms: number | null; scan_json: string }>();
+  async getLatestSurveyWithTimestamp(stationId: string): Promise<{
+    timestamp: number | null;
+    scan_duration_ms: number | null;
+    surveys: ScanSurveyRecord[];
+    discovered_aps: InactiveSurveyRecord[];
+  }> {
+    let cached: { timestamp: number; scan_duration_ms: number | null; scan_json: string; discovered_aps_json?: string | null } | null = null;
+    try {
+      cached = await this.db
+        .prepare("SELECT timestamp, scan_duration_ms, scan_json, discovered_aps_json FROM station_latest_scan WHERE station_id = ?")
+        .bind(stationId)
+        .first<{ timestamp: number; scan_duration_ms: number | null; scan_json: string; discovered_aps_json?: string | null }>();
+    } catch {
+      cached = await this.db
+        .prepare("SELECT timestamp, scan_duration_ms, scan_json FROM station_latest_scan WHERE station_id = ?")
+        .bind(stationId)
+        .first<{ timestamp: number; scan_duration_ms: number | null; scan_json: string }>();
+    }
+
+    const discoveredAps = this.parseDiscoveredApsJson(cached?.discovered_aps_json);
 
     if (cached && cached.scan_json) {
       try {
@@ -403,12 +469,18 @@ export class Database {
           surveys: list.map(item => ({
             ...item,
             bssid: item.bssid ? item.bssid.trim().toUpperCase() : item.bssid
-          }))
+          })),
+          discovered_aps: discoveredAps
         };
       } catch {}
     }
 
-    return { timestamp: cached?.timestamp ?? null, scan_duration_ms: cached?.scan_duration_ms ?? null, surveys: [] };
+    return {
+      timestamp: cached?.timestamp ?? null,
+      scan_duration_ms: cached?.scan_duration_ms ?? null,
+      surveys: [],
+      discovered_aps: discoveredAps
+    };
   }
 
   async getLatestSurvey(stationId: string): Promise<ScanSurveyRecord[]> {
@@ -440,49 +512,8 @@ export class Database {
   }
 
   async getInactiveSurveys(stationId: string): Promise<InactiveSurveyRecord[]> {
-    const latestScan = await this.db
-      .prepare("SELECT timestamp, scan_json FROM station_latest_scan WHERE station_id = ?")
-      .bind(stationId)
-      .first<{ timestamp: number; scan_json?: string }>();
-
-    if (latestScan && latestScan.timestamp) {
-      const activeBssids = new Set<string>();
-      if (latestScan.scan_json) {
-        try {
-          const parsed = JSON.parse(latestScan.scan_json) as ScanSurveyRecord[];
-          for (const item of parsed) {
-            if (item.bssid) activeBssids.add(item.bssid.trim().toUpperCase());
-          }
-        } catch {}
-      }
-
-      const since24h = latestScan.timestamp - 86400;
-      const result = await this.db
-        .prepare(`
-          SELECT ssid, UPPER(bssid) AS bssid, channel, phy_mode, encryption, band, rssi, quality, last_seen
-          FROM station_discovered_aps
-          WHERE station_id = ?
-            AND last_seen >= ?
-            AND last_seen < ?
-          ORDER BY last_seen DESC
-        `)
-        .bind(stationId, since24h, latestScan.timestamp)
-        .all<InactiveSurveyRecord>();
-
-      const seenInactive = new Set<string>();
-      const filtered: InactiveSurveyRecord[] = [];
-      for (const row of (result.results || [])) {
-        const upBssid = (row.bssid || '').trim().toUpperCase();
-        if (!upBssid || activeBssids.has(upBssid) || seenInactive.has(upBssid)) {
-          continue;
-        }
-        seenInactive.add(upBssid);
-        filtered.push({ ...row, bssid: upBssid });
-      }
-      return filtered;
-    }
-
-    return [];
+    const latest = await this.getLatestSurveyWithTimestamp(stationId);
+    return this.deriveInactiveSurveys(latest.timestamp, latest.surveys, latest.discovered_aps);
   }
 
   async getRecentMeasurements(stationId: string, limit: number = 2500): Promise<MeasurementRecord[]> {
@@ -1162,6 +1193,36 @@ export class Database {
     }
   }
 
+  parseDiscovered154NodesJson(stationId: string, raw?: string | null): Discovered154NodeRecord[] {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const list: Discovered154NodeRecord[] = [];
+      for (const n of parsed) {
+        if (!n?.node_key) continue;
+        list.push({
+          station_id: n.station_id || stationId,
+          node_key: String(n.node_key).toUpperCase(),
+          proto: String(n.proto || ""),
+          channel: Number(n.channel) || 0,
+          pan_id: n.pan_id ?? null,
+          src: n.src ?? null,
+          dst: n.dst ?? null,
+          frame_type: n.frame_type ?? null,
+          rssi: typeof n.rssi === "number" ? n.rssi : null,
+          lqi: typeof n.lqi === "number" ? n.lqi : null,
+          total_packets: Number(n.total_packets) || 0,
+          last_seen: Number(n.last_seen) || 0
+        });
+      }
+      list.sort((a, b) => b.last_seen - a.last_seen);
+      return list;
+    } catch {
+      return [];
+    }
+  }
+
   async save802154Telemetry(
     stationId: string,
     timestamp: number,
@@ -1177,72 +1238,108 @@ export class Database {
     const totalPackets = z154?.total_packets ?? 0;
     const scanDurationMs = z154?.scan_duration_ms ?? null;
 
-    const stmts: D1PreparedStatement[] = [];
-    if (z154) {
-      stmts.push(
-        this.db.prepare(`
-          INSERT INTO station_802154_scans (
-            station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json, nodes_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(station_id, timestamp) DO UPDATE SET
-            scan_duration_ms = excluded.scan_duration_ms,
-            zigbee_count = excluded.zigbee_count,
-            thread_count = excluded.thread_count,
-            total_packets = excluded.total_packets,
-            channels_json = excluded.channels_json,
-            nodes_json = excluded.nodes_json
-        `).bind(stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets, channelsJson, nodesJson)
-      );
-
-      for (const nd of (z154.nodes || [])) {
-        const nodeKey = `${nd.proto}|${nd.ch}|${nd.pan}|${nd.src}`.toUpperCase();
-        stmts.push(
-          this.db.prepare(`
-            INSERT INTO station_discovered_154_nodes (
-              station_id, node_key, proto, channel, pan_id, src, dst, frame_type, rssi, lqi, total_packets, last_seen
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(station_id, node_key) DO UPDATE SET
-              dst = excluded.dst,
-              frame_type = excluded.frame_type,
-              rssi = MAX(COALESCE(station_discovered_154_nodes.rssi, -120), excluded.rssi),
-              lqi = excluded.lqi,
-              total_packets = station_discovered_154_nodes.total_packets + excluded.total_packets,
-              last_seen = excluded.last_seen
-          `).bind(
-            stationId, nodeKey, nd.proto, nd.ch, nd.pan || null, nd.src || null,
-            nd.dst || null, nd.type || null, nd.rssi ?? null, nd.lqi ?? null,
-            nd.pkts || 1, timestamp
-          )
-        );
+    // Merge discovered 802.15.4 nodes into station_latest_802154.discovered_nodes_json (0 extra row writes!)
+    let discoveredNodesJson: string | null = null;
+    if (z154 && Array.isArray(z154.nodes) && z154.nodes.length > 0) {
+      let existingNodes: Discovered154NodeRecord[] = [];
+      try {
+        const prevRow = await this.db
+          .prepare("SELECT discovered_nodes_json FROM station_latest_802154 WHERE station_id = ? LIMIT 1")
+          .bind(stationId)
+          .first<{ discovered_nodes_json?: string | null }>();
+        existingNodes = this.parseDiscovered154NodesJson(stationId, prevRow?.discovered_nodes_json);
+      } catch (err: any) {
+        const msg = String(err?.message || err || "").toLowerCase();
+        if (msg.includes("no such table") || msg.includes("no such column")) {
+          await this.ensureC6Schema();
+        }
       }
+
+      const cutoff30d = timestamp - (30 * 86400);
+      const nodeMap = new Map<string, Discovered154NodeRecord>();
+      for (const n of existingNodes) {
+        if (n.last_seen >= cutoff30d && n.node_key) {
+          nodeMap.set(n.node_key, n);
+        }
+      }
+      for (const nd of z154.nodes) {
+        const nodeKey = `${nd.proto}|${nd.ch}|${nd.pan}|${nd.src}`.toUpperCase();
+        const prev = nodeMap.get(nodeKey);
+        const rssi = (prev?.rssi != null && typeof nd.rssi === "number")
+          ? Math.max(prev.rssi, nd.rssi)
+          : (typeof nd.rssi === "number" ? nd.rssi : (prev?.rssi ?? null));
+        nodeMap.set(nodeKey, {
+          station_id: stationId,
+          node_key: nodeKey,
+          proto: nd.proto,
+          channel: nd.ch,
+          pan_id: nd.pan || prev?.pan_id || null,
+          src: nd.src || prev?.src || null,
+          dst: nd.dst || null,
+          frame_type: nd.type || null,
+          rssi,
+          lqi: nd.lqi ?? null,
+          total_packets: (prev?.total_packets ?? 0) + (nd.pkts || 1),
+          last_seen: Math.max(timestamp, prev?.last_seen ?? 0)
+        });
+      }
+      const mergedNodes = Array.from(nodeMap.values())
+        .sort((a, b) => b.last_seen - a.last_seen)
+        .slice(0, 100);
+      discoveredNodesJson = JSON.stringify(mergedNodes);
     }
 
-    stmts.push(
-      this.db.prepare(`
-        INSERT INTO station_latest_802154 (
-          station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json, nodes_json, matter_mdns_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(station_id) DO UPDATE SET
-          timestamp = excluded.timestamp,
-          scan_duration_ms = COALESCE(excluded.scan_duration_ms, station_latest_802154.scan_duration_ms),
-          zigbee_count = CASE WHEN ? THEN excluded.zigbee_count ELSE station_latest_802154.zigbee_count END,
-          thread_count = CASE WHEN ? THEN excluded.thread_count ELSE station_latest_802154.thread_count END,
-          total_packets = CASE WHEN ? THEN excluded.total_packets ELSE station_latest_802154.total_packets END,
-          channels_json = CASE WHEN ? THEN excluded.channels_json ELSE station_latest_802154.channels_json END,
-          nodes_json = CASE WHEN ? THEN excluded.nodes_json ELSE station_latest_802154.nodes_json END,
-          matter_mdns_json = COALESCE(excluded.matter_mdns_json, station_latest_802154.matter_mdns_json)
-      `).bind(
-        stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets, channelsJson, nodesJson, mdnsJson,
-        z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0
-      )
-    );
+    const buildStmts = () => {
+      const stmts: D1PreparedStatement[] = [];
+      if (z154) {
+        stmts.push(
+          this.db.prepare(`
+            INSERT INTO station_802154_scans (
+              station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets, channels_json, nodes_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(station_id, timestamp) DO UPDATE SET
+              scan_duration_ms = excluded.scan_duration_ms,
+              zigbee_count = excluded.zigbee_count,
+              thread_count = excluded.thread_count,
+              total_packets = excluded.total_packets,
+              channels_json = excluded.channels_json,
+              nodes_json = excluded.nodes_json
+          `).bind(stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets, channelsJson, nodesJson)
+        );
+      }
+
+      stmts.push(
+        this.db.prepare(`
+          INSERT INTO station_latest_802154 (
+            station_id, timestamp, scan_duration_ms, zigbee_count, thread_count, total_packets,
+            channels_json, nodes_json, matter_mdns_json, discovered_nodes_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(station_id) DO UPDATE SET
+            timestamp = excluded.timestamp,
+            scan_duration_ms = COALESCE(excluded.scan_duration_ms, station_latest_802154.scan_duration_ms),
+            zigbee_count = CASE WHEN ? THEN excluded.zigbee_count ELSE station_latest_802154.zigbee_count END,
+            thread_count = CASE WHEN ? THEN excluded.thread_count ELSE station_latest_802154.thread_count END,
+            total_packets = CASE WHEN ? THEN excluded.total_packets ELSE station_latest_802154.total_packets END,
+            channels_json = CASE WHEN ? THEN excluded.channels_json ELSE station_latest_802154.channels_json END,
+            nodes_json = CASE WHEN ? THEN excluded.nodes_json ELSE station_latest_802154.nodes_json END,
+            matter_mdns_json = COALESCE(excluded.matter_mdns_json, station_latest_802154.matter_mdns_json),
+            discovered_nodes_json = COALESCE(excluded.discovered_nodes_json, station_latest_802154.discovered_nodes_json)
+        `).bind(
+          stationId, timestamp, scanDurationMs, zigbeeCount, threadCount, totalPackets,
+          channelsJson, nodesJson, mdnsJson, discoveredNodesJson,
+          z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0, z154 ? 1 : 0
+        )
+      );
+      return stmts;
+    };
 
     try {
-      await this.db.batch(stmts);
+      await this.db.batch(buildStmts());
     } catch (err: any) {
-      if (String(err?.message || err || "").toLowerCase().includes("no such table")) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such table") || msg.includes("no such column")) {
         await this.ensureC6Schema();
-        await this.db.batch(stmts);
+        await this.db.batch(buildStmts());
       } else {
         console.error("[Database] Error saving 802.15.4 telemetry:", err);
       }
@@ -1277,13 +1374,11 @@ export class Database {
 
   async getDiscovered154Nodes(stationId: string): Promise<Discovered154NodeRecord[]> {
     try {
-      const res = await this.db.prepare(`
-        SELECT * FROM station_discovered_154_nodes
-        WHERE station_id = ?
-        ORDER BY last_seen DESC
-        LIMIT 100
-      `).bind(stationId).all<Discovered154NodeRecord>();
-      return res.results || [];
+      const row = await this.db
+        .prepare("SELECT discovered_nodes_json FROM station_latest_802154 WHERE station_id = ? LIMIT 1")
+        .bind(stationId)
+        .first<{ discovered_nodes_json?: string | null }>();
+      return this.parseDiscovered154NodesJson(stationId, row?.discovered_nodes_json);
     } catch {
       return [];
     }
@@ -1646,17 +1741,11 @@ export class Database {
 
   async getAllDiscoveredAps(stationId: string): Promise<InactiveSurveyRecord[]> {
     try {
-      const result = await this.db
-        .prepare(`
-          SELECT ssid, UPPER(bssid) AS bssid, channel, phy_mode, encryption, band, rssi, quality, last_seen
-          FROM station_discovered_aps
-          WHERE station_id = ?
-          ORDER BY last_seen DESC
-          LIMIT 300
-        `)
+      const row = await this.db
+        .prepare("SELECT discovered_aps_json FROM station_latest_scan WHERE station_id = ?")
         .bind(stationId)
-        .all<InactiveSurveyRecord>();
-      return result.results || [];
+        .first<{ discovered_aps_json?: string | null }>();
+      return this.parseDiscoveredApsJson(row?.discovered_aps_json);
     } catch {
       return [];
     }
@@ -1669,7 +1758,7 @@ export class Database {
   async getTableStats(): Promise<Array<{ table: string; count: number; bytes_estimate: number; description: string }>> {
     const tableMeta = [
       { table: "measurements", avgBytes: 250, desc: "Raw Wi-Fi station connectivity & latency tests" },
-      { table: "station_discovered_aps", avgBytes: 130, desc: "2.4 GHz spectrum AP scan observations & RSSI" },
+      { table: "station_latest_scan", avgBytes: 18000, desc: "Latest Wi-Fi spectrum scan & discovered AP catalog (1 row/station)" },
       { table: "station_bluetooth_summary", avgBytes: 200, desc: "BLE & Classic Bluetooth scans & category KPIs" },
       { table: "daily_30min_summaries", avgBytes: 180, desc: "30-min aggregated channel congestion & RF summaries" },
       { table: "daily_summaries", avgBytes: 420, desc: "24-hour UTC daily rollups" },
@@ -1685,8 +1774,7 @@ export class Database {
       { table: "station_latest_ble_sensors", avgBytes: 110, desc: "Latest BLE environmental sensor snapshots" },
       { table: "station_ble_sensor_names", avgBytes: 85, desc: "Custom friendly labels for BLE environmental sensors" },
       { table: "station_802154_scans", avgBytes: 280, desc: "IEEE 802.15.4 (Zigbee / Thread / Matter) channel scans" },
-      { table: "station_latest_802154", avgBytes: 420, desc: "Latest IEEE 802.15.4 & Wi-Fi Matter/Thread snapshot" },
-      { table: "station_discovered_154_nodes", avgBytes: 140, desc: "Discovered Zigbee & Thread/Matter 802.15.4 nodes" },
+      { table: "station_latest_802154", avgBytes: 2500, desc: "Latest IEEE 802.15.4, discovered nodes & Matter/Thread snapshot" },
       { table: "d1_usage_daily", avgBytes: 120, desc: "Daily Cloudflare D1 read/write utilization history" },
     ];
 
@@ -1779,24 +1867,51 @@ export class Database {
     const startTs = Math.floor(new Date(year, 0, 1).getTime() / 1000);
     const endTs = Math.floor(new Date(year + 1, 0, 1).getTime() / 1000);
 
-    let query = `
-      SELECT 
-        strftime('%Y-%m-%d', datetime(timestamp, 'unixepoch')) as day, 
-        count(*) as count 
-      FROM measurements 
-      WHERE timestamp >= ? AND timestamp < ?
-    `;
-    const params: any[] = [startTs, endTs];
-
+    // Always query by station_id to use idx_measurements_station_time_desc (avoids full table scan)
     if (stationId && stationId.trim() !== "" && stationId !== "all") {
-      query += " AND station_id = ?";
-      params.push(stationId);
+      const results = await this.db
+        .prepare(`
+          SELECT
+            strftime('%Y-%m-%d', datetime(timestamp, 'unixepoch')) as day,
+            count(*) as count
+          FROM measurements
+          WHERE station_id = ? AND timestamp >= ? AND timestamp < ?
+          GROUP BY day
+          ORDER BY day ASC
+        `)
+        .bind(stationId, startTs, endTs)
+        .all<{ day: string; count: number }>();
+      return results.results || [];
     }
 
-    query += " GROUP BY day ORDER BY day ASC";
+    const stRes = await this.db.prepare("SELECT station_id FROM stations").all<{ station_id: string }>();
+    const stationIds = (stRes.results || []).map(r => r.station_id);
+    if (stationIds.length === 0) return [];
 
-    const results = await this.db.prepare(query).bind(...params).all<{ day: string; count: number }>();
-    return results.results || [];
+    const stmts = stationIds.map(sid =>
+      this.db
+        .prepare(`
+          SELECT
+            strftime('%Y-%m-%d', datetime(timestamp, 'unixepoch')) as day,
+            count(*) as count
+          FROM measurements
+          WHERE station_id = ? AND timestamp >= ? AND timestamp < ?
+          GROUP BY day
+        `)
+        .bind(sid, startTs, endTs)
+    );
+
+    const batchResults = await this.db.batch<{ day: string; count: number }>(stmts);
+    const dayCounts = new Map<string, number>();
+    for (const res of batchResults) {
+      for (const row of (res.results || [])) {
+        dayCounts.set(row.day, (dayCounts.get(row.day) || 0) + (Number(row.count) || 0));
+      }
+    }
+
+    return Array.from(dayCounts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([day, count]) => ({ day, count }));
   }
 
   async updateStationSettings(
@@ -1913,7 +2028,6 @@ export class Database {
           this.db.prepare("DELETE FROM measurements WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_latest_measurements WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_latest_scan WHERE station_id = ?").bind(stationId),
-          this.db.prepare("DELETE FROM station_discovered_aps WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_channel_scans WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_network_diagnostics WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_network_diagnostics_history WHERE station_id = ?").bind(stationId),
@@ -1927,7 +2041,6 @@ export class Database {
           this.db.prepare("DELETE FROM station_ble_sensor_names WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_802154_scans WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_latest_802154 WHERE station_id = ?").bind(stationId),
-          this.db.prepare("DELETE FROM station_discovered_154_nodes WHERE station_id = ?").bind(stationId),
           this.db.prepare("DELETE FROM station_overview_cache WHERE station_id = ?").bind(stationId)
         ]
       : [];
@@ -1955,52 +2068,75 @@ export class Database {
     fromTs: number,
     toTs: number
   ): Promise<{ deletedMeasurements: number; deletedAps: number; deletedBt: number; deletedChannels: number; deletedBattery: number }> {
-    let measQuery = "DELETE FROM measurements WHERE timestamp >= ? AND timestamp <= ?";
-    let apsQuery = "DELETE FROM station_discovered_aps WHERE last_seen >= ? AND last_seen <= ?";
-    let btQuery = "DELETE FROM station_bluetooth_summary WHERE timestamp >= ? AND timestamp <= ?";
-    let chQuery = "DELETE FROM station_channel_scans WHERE timestamp >= ? AND timestamp <= ?";
-    let batQuery = "DELETE FROM station_battery_history WHERE timestamp >= ? AND timestamp <= ?";
-    let sensQuery = "DELETE FROM station_ble_sensor_readings WHERE timestamp >= ? AND timestamp <= ?";
-    let z154Query = "DELETE FROM station_802154_scans WHERE timestamp >= ? AND timestamp <= ?";
-    const params: any[] = [fromTs, toTs];
-
-    if (stationId && stationId.trim() !== "" && stationId !== "all") {
-      measQuery += " AND station_id = ?";
-      apsQuery += " AND station_id = ?";
-      btQuery += " AND station_id = ?";
-      chQuery += " AND station_id = ?";
-      batQuery += " AND station_id = ?";
-      sensQuery += " AND station_id = ?";
-      z154Query += " AND station_id = ?";
-      params.push(stationId);
+    const hasStation = Boolean(stationId && stationId.trim() !== "" && stationId !== "all");
+    let targetStations: string[] = [];
+    if (hasStation) {
+      targetStations = [stationId!];
+    } else {
+      const stRes = await this.db.prepare("SELECT station_id FROM stations").all<{ station_id: string }>();
+      targetStations = (stRes.results || []).map(r => r.station_id);
     }
 
-    const r1 = await this.db.prepare(measQuery).bind(...params).run();
-    const r2 = await this.db.prepare(apsQuery).bind(...params).run();
-    const r3 = await this.db.prepare(btQuery).bind(...params).run();
-    const r4 = await this.db.prepare(chQuery).bind(...params).run();
-    const r5 = await this.db.prepare(batQuery).bind(...params).run();
-    let delSens = 0;
-    let del154 = 0;
-    try {
-      const r6 = await this.db.prepare(sensQuery).bind(...params).run();
-      const r7 = await this.db.prepare(z154Query).bind(...params).run();
-      delSens = r6.meta?.changes ?? 0;
-      del154 = r7.meta?.changes ?? 0;
-    } catch {}
+    let deletedMeasurements = 0;
+    let deletedAps = 0;
+    let deletedBt = 0;
+    let deletedChannels = 0;
+    let deletedBattery = 0;
 
-    if (stationId && stationId !== "all") {
-      await this.invalidateOverviewCache(stationId);
+    for (const sid of targetStations) {
+      const res = await this.db.batch([
+        this.db.prepare("DELETE FROM measurements WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs),
+        this.db.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs),
+        this.db.prepare("DELETE FROM station_channel_scans WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs),
+        this.db.prepare("DELETE FROM station_battery_history WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs)
+      ]);
+      deletedMeasurements += res[0]?.meta?.changes ?? 0;
+      deletedBt += res[1]?.meta?.changes ?? 0;
+      deletedChannels += res[2]?.meta?.changes ?? 0;
+      deletedBattery += res[3]?.meta?.changes ?? 0;
+
+      try {
+        const resC6 = await this.db.batch([
+          this.db.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs),
+          this.db.prepare("DELETE FROM station_802154_scans WHERE station_id = ? AND timestamp >= ? AND timestamp <= ?").bind(sid, fromTs, toTs)
+        ]);
+        deletedBt += resC6[0]?.meta?.changes ?? 0;
+        deletedChannels += resC6[1]?.meta?.changes ?? 0;
+      } catch {}
+
+      // Prune matching discovered APs from station_latest_scan.discovered_aps_json
+      try {
+        const row = await this.db
+          .prepare("SELECT discovered_aps_json FROM station_latest_scan WHERE station_id = ?")
+          .bind(sid)
+          .first<{ discovered_aps_json?: string | null }>();
+        if (row?.discovered_aps_json) {
+          const aps = this.parseDiscoveredApsJson(row.discovered_aps_json);
+          const kept = aps.filter(ap => ap.last_seen < fromTs || ap.last_seen > toTs);
+          const removed = aps.length - kept.length;
+          if (removed > 0) {
+            await this.db
+              .prepare("UPDATE station_latest_scan SET discovered_aps_json = ? WHERE station_id = ?")
+              .bind(JSON.stringify(kept), sid)
+              .run();
+            deletedAps += removed;
+          }
+        }
+      } catch {}
+    }
+
+    if (hasStation) {
+      await this.invalidateOverviewCache(stationId!);
     } else {
       await this.db.prepare("DELETE FROM station_overview_cache").run();
     }
 
     return {
-      deletedMeasurements: r1.meta?.changes ?? 0,
-      deletedAps: r2.meta?.changes ?? 0,
-      deletedBt: (r3.meta?.changes ?? 0) + delSens,
-      deletedChannels: (r4.meta?.changes ?? 0) + del154,
-      deletedBattery: r5.meta?.changes ?? 0
+      deletedMeasurements,
+      deletedAps,
+      deletedBt,
+      deletedChannels,
+      deletedBattery
     };
   }
 

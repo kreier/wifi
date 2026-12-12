@@ -1,6 +1,6 @@
 {
   "name": "Wi-Fi Monitor",
-  "version": "1.3.0",
+  "version": "1.3.2",
   "funding_url": "https://github.com/kreier/wifi",
   "new_install_prompt_erase": true,
   "builds": [
@@ -8,19 +8,19 @@
       "chipFamily": "ESP32",
       "parts": [
         {
-          "path": "firmware/bootloader.bin?v=1.3.0",
+          "path": "firmware/bootloader.bin?v=1.3.2",
           "offset": 4096
         },
         {
-          "path": "firmware/partitions.bin?v=1.3.0",
+          "path": "firmware/partitions.bin?v=1.3.2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.3.0",
+          "path": "firmware/boot_app0.bin?v=1.3.2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware.bin?v=1.3.0",
+          "path": "firmware/firmware.bin?v=1.3.2",
           "offset": 65536
         }
       ]
@@ -29,19 +29,19 @@
       "chipFamily": "ESP32-C3",
       "parts": [
         {
-          "path": "firmware/bootloader-c3.bin?v=1.3.0",
+          "path": "firmware/bootloader-c3.bin?v=1.3.2",
           "offset": 0
         },
         {
-          "path": "firmware/partitions-c3.bin?v=1.3.0",
+          "path": "firmware/partitions-c3.bin?v=1.3.2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.3.0",
+          "path": "firmware/boot_app0.bin?v=1.3.2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-c3.bin?v=1.3.0",
+          "path": "firmware/firmware-c3.bin?v=1.3.2",
           "offset": 65536
         }
       ]
@@ -50,19 +50,19 @@
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "firmware/bootloader-s3.bin?v=1.3.0",
+          "path": "firmware/bootloader-s3.bin?v=1.3.2",
           "offset": 0
         },
         {
-          "path": "firmware/partitions-s3.bin?v=1.3.0",
+          "path": "firmware/partitions-s3.bin?v=1.3.2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.3.0",
+          "path": "firmware/boot_app0.bin?v=1.3.2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-s3.bin?v=1.3.0",
+          "path": "firmware/firmware-s3.bin?v=1.3.2",
           "offset": 65536
         }
       ]
@@ -71,19 +71,19 @@
       "chipFamily": "ESP32-C5",
       "parts": [
         {
-          "path": "firmware/bootloader-c5.bin?v=1.3.0",
+          "path": "firmware/bootloader-c5.bin?v=1.3.2",
           "offset": 8192
         },
         {
-          "path": "firmware/partitions-c5.bin?v=1.3.0",
+          "path": "firmware/partitions-c5.bin?v=1.3.2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.3.0",
+          "path": "firmware/boot_app0.bin?v=1.3.2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-c5.bin?v=1.3.0",
+          "path": "firmware/firmware-c5.bin?v=1.3.2",
           "offset": 65536
         }
       ]
@@ -92,19 +92,19 @@
       "chipFamily": "ESP32-C6",
       "parts": [
         {
-          "path": "firmware/bootloader-c6.bin?v=1.3.0",
+          "path": "firmware/bootloader-c6.bin?v=1.3.2",
           "offset": 0
         },
         {
-          "path": "firmware/partitions-c6.bin?v=1.3.0",
+          "path": "firmware/partitions-c6.bin?v=1.3.2",
           "offset": 32768
         },
         {
-          "path": "firmware/boot_app0.bin?v=1.3.0",
+          "path": "firmware/boot_app0.bin?v=1.3.2",
           "offset": 57344
         },
         {
-          "path": "firmware/firmware-c6.bin?v=1.3.0",
+          "path": "firmware/firmware-c6.bin?v=1.3.2",
           "offset": 65536
         }
       ]

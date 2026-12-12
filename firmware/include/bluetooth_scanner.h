@@ -8,7 +8,9 @@
 #include <BLEAdvertisedDevice.h>
 #if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(CONFIG_IDF_TARGET_ESP32C5) && !defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(TARGET_C3_SUPERMINI) && !defined(TARGET_ESP32S3) && !defined(TARGET_ESP32C5) && !defined(TARGET_ESP32C6)
 #define HAS_CLASSIC_BT 1
-#include <BluetoothSerial.h>
+#include <esp_bt.h>
+#include <esp_bt_main.h>
+#include <esp_gap_bt_api.h>
 #endif
 
 struct BleDeviceRecord {
@@ -77,6 +79,10 @@ struct BluetoothScanResult {
 
 class BluetoothScanner {
 public:
+    static void releaseControllerMemory() {
+        BLEDevice::deinit(true);
+    }
+
     static BluetoothScanResult performScan(uint32_t bleDurationSec = 4, uint32_t classicDurationMs = 2000, bool activeBleScan = false) {
         BluetoothScanResult result;
         result.scan_mode = activeBleScan ? "active" : "passive";
@@ -259,6 +265,11 @@ private:
             return;
         }
 
+        std::vector<uint64_t> observedMacs;
+        observedMacs.reserve(64);
+        std::vector<BleDeviceRecord> uniqueDevices;
+        uniqueDevices.reserve(60);
+
         BLEDevice::init("WIFI-Mon");
         BLEScan* pBLEScan = BLEDevice::getScan();
         if (!pBLEScan) {
@@ -266,11 +277,6 @@ private:
             BLEDevice::deinit(false);
             return;
         }
-
-        std::vector<uint64_t> observedMacs;
-        observedMacs.reserve(64);
-        std::vector<BleDeviceRecord> uniqueDevices;
-        uniqueDevices.reserve(60);
 
 #if defined(SOC_BLE_50_SUPPORTED) && defined(CONFIG_BLUEDROID_ENABLED)
         ExtScanHandler extHandler;
@@ -902,6 +908,93 @@ private:
         }
     }
 
+#if defined(HAS_CLASSIC_BT)
+    struct ClassicGapState {
+        std::vector<ClassicBtDeviceRecord> devices;
+        SemaphoreHandle_t mutex = nullptr;
+        SemaphoreHandle_t doneSem = nullptr;
+    };
+
+    static ClassicGapState*& classicGapState() {
+        static ClassicGapState* s = nullptr;
+        return s;
+    }
+
+    static void classicGapCallback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *param) {
+        ClassicGapState* st = classicGapState();
+        if (!st) return;
+
+        if (event == ESP_BT_GAP_DISC_RES_EVT) {
+            char addrBuf[18];
+            snprintf(addrBuf, sizeof(addrBuf), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     param->disc_res.bda[0], param->disc_res.bda[1], param->disc_res.bda[2],
+                     param->disc_res.bda[3], param->disc_res.bda[4], param->disc_res.bda[5]);
+
+            String name;
+            uint32_t cod = 0;
+            int8_t rssi = -100;
+            bool hasCod = false;
+            bool hasRssi = false;
+
+            for (int i = 0; i < param->disc_res.num_prop; i++) {
+                esp_bt_gap_dev_prop_t *p = &param->disc_res.prop[i];
+                if (p->type == ESP_BT_GAP_DEV_PROP_COD && p->len >= 4) {
+                    cod = *(uint32_t *)p->val;
+                    hasCod = true;
+                } else if (p->type == ESP_BT_GAP_DEV_PROP_RSSI && p->len >= 1) {
+                    rssi = *(int8_t *)p->val;
+                    hasRssi = true;
+                } else if (p->type == ESP_BT_GAP_DEV_PROP_BDNAME && p->len > 0) {
+                    name = String((const char *)p->val).substring(0, p->len);
+                } else if (p->type == ESP_BT_GAP_DEV_PROP_EIR && p->len > 0 && name.isEmpty()) {
+                    uint8_t eirLen = 0;
+                    uint8_t *eirName = esp_bt_gap_resolve_eir_data((uint8_t *)p->val, ESP_BT_EIR_TYPE_CMPL_LOCAL_NAME, &eirLen);
+                    if (!eirName) {
+                        eirName = esp_bt_gap_resolve_eir_data((uint8_t *)p->val, ESP_BT_EIR_TYPE_SHORT_LOCAL_NAME, &eirLen);
+                    }
+                    if (eirName && eirLen > 0) {
+                        char tmp[65];
+                        uint8_t copyLen = eirLen < 64 ? eirLen : 64;
+                        memcpy(tmp, eirName, copyLen);
+                        tmp[copyLen] = '\0';
+                        name = String(tmp);
+                    }
+                }
+            }
+
+            if (st->mutex && xSemaphoreTake(st->mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                bool found = false;
+                for (auto &d : st->devices) {
+                    if (d.address == addrBuf) {
+                        if (!name.isEmpty()) d.name = name;
+                        if (hasCod) {
+                            d.cod = cod;
+                            d.dev_class = decodeCod(cod);
+                        }
+                        if (hasRssi) d.rssi = rssi;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    ClassicBtDeviceRecord rec;
+                    rec.address = addrBuf;
+                    rec.name = name;
+                    rec.cod = cod;
+                    rec.dev_class = decodeCod(cod);
+                    rec.rssi = rssi;
+                    st->devices.push_back(std::move(rec));
+                }
+                xSemaphoreGive(st->mutex);
+            }
+        } else if (event == ESP_BT_GAP_DISC_STATE_CHANGED_EVT) {
+            if (param->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED && st->doneSem) {
+                xSemaphoreGive(st->doneSem);
+            }
+        }
+    }
+#endif
+
     static void scanClassic(BluetoothScanResult &result, uint32_t durationMs) {
 #if defined(HAS_CLASSIC_BT)
         if (ESP.getFreeHeap() < 35000) {
@@ -910,35 +1003,64 @@ private:
             return;
         }
 
-        BluetoothSerial serialBT;
-        if (!serialBT.begin("WIFI-Mon", true)) {
-            Serial.println(F("[Bluetooth] Warning: BluetoothSerial master initialization failed."));
+        if (!btStarted() && !btStart()) {
+            Serial.println(F("[Bluetooth] Warning: Classic BT controller initialization failed."));
             return;
         }
-
-        BTScanResults* pBtResults = serialBT.discover(durationMs);
-        if (pBtResults) {
-            int count = pBtResults->getCount();
-            result.classic_total = count;
-
-            for (int i = 0; i < count; i++) {
-                BTAdvertisedDevice* bDev = pBtResults->getDevice(i);
-                if (!bDev) continue;
-
-                ClassicBtDeviceRecord rec;
-                rec.address = bDev->getAddress().toString().c_str();
-                rec.address.toUpperCase();
-                rec.name = bDev->haveName() ? bDev->getName().c_str() : "";
-                rec.cod = bDev->haveCOD() ? bDev->getCOD() : 0;
-                rec.dev_class = decodeCod(rec.cod);
-                rec.rssi = bDev->haveRSSI() ? bDev->getRSSI() : -100;
-
-                result.classic_devices.push_back(rec);
+        if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+            if (esp_bluedroid_init() != ESP_OK) {
+                Serial.println(F("[Bluetooth] Warning: Bluedroid init failed for Classic BT."));
+                return;
+            }
+        }
+        if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) {
+            if (esp_bluedroid_enable() != ESP_OK) {
+                Serial.println(F("[Bluetooth] Warning: Bluedroid enable failed for Classic BT."));
+                return;
             }
         }
 
-        serialBT.discoverClear();
-        serialBT.end();
+        ClassicGapState state;
+        state.mutex = xSemaphoreCreateMutex();
+        state.doneSem = xSemaphoreCreateBinary();
+        classicGapState() = &state;
+
+        esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
+        esp_bt_gap_register_callback(classicGapCallback);
+
+        uint8_t inqLen = (uint8_t)((durationMs + 1279) / 1280);
+        if (inqLen < 1) inqLen = 1;
+        if (inqLen > 0x30) inqLen = 0x30;
+
+        if (esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, inqLen, 0) == ESP_OK) {
+            if (state.doneSem) {
+                if (xSemaphoreTake(state.doneSem, pdMS_TO_TICKS(durationMs + 1500)) != pdTRUE) {
+                    esp_bt_gap_cancel_discovery();
+                    xSemaphoreTake(state.doneSem, pdMS_TO_TICKS(500));
+                }
+            }
+        } else {
+            Serial.println(F("[Bluetooth] Warning: Classic BT discovery start failed."));
+        }
+
+        esp_bt_gap_register_callback(nullptr);
+        classicGapState() = nullptr;
+
+        if (state.mutex && xSemaphoreTake(state.mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            result.classic_total = (uint16_t)state.devices.size();
+            result.classic_devices = std::move(state.devices);
+            xSemaphoreGive(state.mutex);
+        }
+
+        if (state.mutex) vSemaphoreDelete(state.mutex);
+        if (state.doneSem) vSemaphoreDelete(state.doneSem);
+
+        if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED) {
+            esp_bluedroid_disable();
+        }
+        if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED) {
+            esp_bluedroid_deinit();
+        }
 
         for (size_t i = 0; i < result.classic_devices.size(); i++) {
             size_t best = i;

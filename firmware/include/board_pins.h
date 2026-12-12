@@ -18,7 +18,8 @@ enum BoardType : uint8_t {
     BOARD_C3_SUPERMINI = 4,
     BOARD_ESP32S3 = 5,
     BOARD_ESP32C5 = 6,
-    BOARD_ESP32C6 = 7
+    BOARD_ESP32C6 = 7,
+    BOARD_ESP32C5_WAVESHARE = 8
 };
 
 struct HardwareProfile {
@@ -92,9 +93,21 @@ struct HardwareProfile {
                 break;
             case BOARD_ESP32C5:
                 strncpy(board_name, "ESP32C5", sizeof(board_name) - 1);
-                status_led_pin = 8;
+                status_led_pin = 23;
+                rgb_led_pin = -1;
                 battery_pin = -1;
-                battery_divider = 0.33f;
+                battery_divider = 0.333f;
+                has_5ghz = true;
+                has_wifi6 = true;
+                has_802154 = true;
+                led_active_low = true;
+                break;
+            case BOARD_ESP32C5_WAVESHARE:
+                strncpy(board_name, "ESP32C5", sizeof(board_name) - 1);
+                status_led_pin = 27;
+                rgb_led_pin = 27;
+                battery_pin = 6;
+                battery_divider = 0.333f; // 200k/100k
                 has_5ghz = true;
                 has_wifi6 = true;
                 has_802154 = true;

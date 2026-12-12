@@ -4,9 +4,11 @@
 #include <time.h>
 #include <sys/time.h>
 
+RTC_DATA_ATTR static time_t s_rtcLastNtpSyncTime = 0;
+
 class NtpSyncManager {
 public:
-    NtpSyncManager() : _lastSyncTime(0), _syncIntervalSeconds(86400) {} // 24 hours
+    NtpSyncManager() : _syncIntervalSeconds(86400) {} // 24 hours
 
     bool syncTime(uint32_t timeoutMs = 10000) {
         Serial.println(F("[NTP] Synchronizing UTC time via pool.ntp.org..."));
@@ -23,7 +25,7 @@ public:
             localtime_r(&now, &timeinfo);
             // Year 2024 is tm_year >= 124
             if (timeinfo.tm_year >= 124) {
-                _lastSyncTime = now;
+                s_rtcLastNtpSyncTime = now;
                 Serial.printf("[NTP] Time synchronized successfully: %04d-%02d-%02d %02d:%02d:%02d UTC (epoch %ld)\n",
                               timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
                               timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec, (long)now);
@@ -38,8 +40,8 @@ public:
 
     bool shouldSync() const {
         time_t now = getCurrentEpoch();
-        if (_lastSyncTime == 0 || now < 1700000000) return true;
-        return ((uint64_t)now >= ((uint64_t)_lastSyncTime + _syncIntervalSeconds));
+        if (s_rtcLastNtpSyncTime == 0 || now < 1700000000) return true;
+        return ((uint64_t)now >= ((uint64_t)s_rtcLastNtpSyncTime + _syncIntervalSeconds));
     }
 
     uint64_t getCurrentEpoch() const {
@@ -49,7 +51,6 @@ public:
     }
 
 private:
-    time_t _lastSyncTime;
     uint32_t _syncIntervalSeconds;
 };
 

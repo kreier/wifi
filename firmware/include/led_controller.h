@@ -113,7 +113,7 @@ public:
 
 private:
     void writeRgb(uint8_t r, uint8_t g, uint8_t b) {
-#if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(TARGET_ESP32S3)
+#if defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || defined(CONFIG_IDF_TARGET_ESP32S3) || defined(TARGET_ESP32S3)
         if (_rgbPin >= 0) {
             rgbLedWrite((uint8_t)_rgbPin, r, g, b);
         }

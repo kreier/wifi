@@ -631,7 +631,6 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
   const [
     latestMeasurements,
     latestSurveyMeta,
-    allDiscoveredAps,
     recentMeasurements,
     dailySummaries,
     diagnostics,
@@ -641,13 +640,11 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     daily30MinSummaries,
     latestBleSensors,
     bleSensorHistory,
-    latest802154,
-    z154History,
-    discovered154Nodes
+    latest802154Raw,
+    z154History
   ] = await Promise.all([
     db.getLatestMeasurements(stationId),
     db.getLatestSurveyWithTimestamp(stationId),
-    db.getAllDiscoveredAps(stationId),
     db.getRecentMeasurementsSince(stationId, since24h, 1000),
     db.getDailySummaries(stationId, 30),
     db.getLatestDiagnostics(stationId),
@@ -658,9 +655,18 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     db.getLatestBleSensors(stationId),
     db.getBleSensorHistory(stationId, 24),
     db.getLatest802154(stationId),
-    db.getRecent802154Scans(stationId, 24),
-    db.getDiscovered154Nodes(stationId)
+    db.getRecent802154Scans(stationId, 24)
   ]);
+
+  // Extract discovered APs & 802.15.4 nodes from the single-row JSON columns (0 extra D1 reads!)
+  const allDiscoveredAps = latestSurveyMeta.discovered_aps;
+  const discovered154Nodes = db.parseDiscovered154NodesJson(stationId, latest802154Raw?.discovered_nodes_json);
+  const latest802154 = latest802154Raw
+    ? (() => {
+        const { discovered_nodes_json: _omit, ...rest } = latest802154Raw;
+        return rest;
+      })()
+    : null;
 
   // Derive inactive surveys in memory from allDiscoveredAps + latestSurvey (0 extra D1 reads!)
   const latestSurvey = latestSurveyMeta.surveys;

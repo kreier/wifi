@@ -1024,7 +1024,7 @@ export function renderDashboardHtml(): string {
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.3.0</span>
+        <span class="brand-tag">v1.3.2</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1753,7 +1753,7 @@ export function renderDashboardHtml(): string {
       <div class="modal-header">
         <div class="modal-title">
           <span>⚡ ESP32 Web Firmware Installer</span>
-          <span class="fw-badge">v1.3.0 Stable</span>
+          <span class="fw-badge">v1.3.2 Stable</span>
         </div>
         <button class="modal-close-btn" onclick="closeFlashModal()" title="Close dialog">✕</button>
       </div>
@@ -2448,6 +2448,16 @@ export function renderDashboardHtml(): string {
             <button type="button" id="editStationAddNetBtn" class="admin-btn secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="addEditNetworkRow()">+ Add Wi-Fi Network</button>
             <span style="font-size: 0.72rem; color: var(--text-muted);">Max 5 networks</span>
           </div>
+
+          <div style="border-top: 1px solid var(--card-border); padding-top: 0.65rem; margin-top: 0.25rem;">
+            <label for="editStationPowerModeSelect" style="font-weight: 600; font-size: 0.82rem; display: block; margin-bottom: 0.3rem;">⚡ Power Mode</label>
+            <select id="editStationPowerModeSelect" style="width: 100%; padding: 0.45rem 0.6rem; border-radius: 0.35rem; border: 1px solid var(--card-border); background: var(--bg); color: var(--text); font-size: 0.82rem;">
+              <option value="0">Auto (Battery ADC &le; 4.2V &rarr; 10m Light Sleep, USB &rarr; 2m Always-On)</option>
+              <option value="1">Mode 0: Ultra-Low Power (Deep Sleep, 30-min cycle)</option>
+              <option value="2">Mode 1: Balanced Battery (Light Sleep, 10-min cycle)</option>
+              <option value="3">Mode 2: Always-On USB/AC (2-min subcycles, no sleep)</option>
+            </select>
+          </div>
         </div>
 
         <div style="border: 1px solid var(--card-border); border-radius: 0.5rem; padding: 0.85rem; background: rgba(56,189,248,0.03);">
@@ -2609,7 +2619,7 @@ export function renderDashboardHtml(): string {
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.3.0)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.3.2)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -3597,7 +3607,7 @@ export function renderDashboardHtml(): string {
 
       const wrapper = document.querySelector(".install-button-wrapper");
       if (wrapper) {
-        const fullManifestPath = basePath + manifestFile + "?v=1.3.0";
+        const fullManifestPath = basePath + manifestFile + "?v=1.3.2";
         wrapper.innerHTML = '<esp-web-install-button id="espWebInstallBtn" manifest="' + fullManifestPath + '">' +
           '<button slot="activate" id="espActivateBtn" class="flash-btn primary" style="font-size:1.05rem;padding:0.85rem 1.75rem;border-radius:0.5rem;box-shadow:0 4px 14px rgba(56,189,248,0.3);display:inline-flex;align-items:center;gap:0.5rem;cursor:pointer;">' +
             buttonHtml +
@@ -3609,7 +3619,7 @@ export function renderDashboardHtml(): string {
       const setLink = function(id, file) {
         const el = document.getElementById(id);
         if (el) {
-          el.href = basePath + "firmware/" + file + "?v=1.3.0";
+          el.href = basePath + "firmware/" + file + "?v=1.3.2";
           el.setAttribute("download", file);
           el.innerText = "⬇️ " + file;
         }
@@ -4197,6 +4207,8 @@ export function renderDashboardHtml(): string {
         });
         const cfg = await res.json();
         if (res.ok && cfg.success) {
+          const pmSel = document.getElementById("editStationPowerModeSelect");
+          if (pmSel) pmSel.value = String(typeof cfg.power_mode === "number" ? cfg.power_mode : 0);
           editStationNetworks = Array.isArray(cfg.networks)
             ? cfg.networks.map(function(n) { return { ssid: n.ssid || "", password: n.password || "", _showPass: false }; })
             : [];
@@ -4255,6 +4267,7 @@ export function renderDashboardHtml(): string {
         return;
       }
 
+      const pmSel = document.getElementById("editStationPowerModeSelect");
       const payload = {
         station_id: stationId,
         new_station_id: newStationId,
@@ -4262,6 +4275,9 @@ export function renderDashboardHtml(): string {
         is_canary: isCanary,
         target_version: targetVer || null
       };
+      if (pmSel && editStationConfigLoaded) {
+        payload.power_mode = parseInt(pmSel.value, 10) || 0;
+      }
 
       if (editStationConfigLoaded && editStationNetworks.length > 0) {
         const cleanedNets = [];

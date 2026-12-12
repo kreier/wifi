@@ -253,6 +253,7 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
         has_pending_config: !!station.pending_config_enc,
         config_version: station.config_version || 0,
         config_synced_at: station.config_synced_at || null,
+        power_mode: typeof decrypted?.power_mode === "number" ? decrypted.power_mode : 0,
         networks: decrypted?.networks || []
       });
     } catch (e: any) {
@@ -299,10 +300,17 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
 
       let configQueued = false;
       const hasNetworksInput = Array.isArray(body.networks);
+      const hasPowerModeInput = typeof body.power_mode === "number" && Number.isInteger(body.power_mode) && body.power_mode >= 0 && body.power_mode <= 3;
       const descriptionChanged = description !== (existing.description || "");
 
-      if (hasNetworksInput || renamed || descriptionChanged) {
+      if (hasNetworksInput || hasPowerModeInput || renamed || descriptionChanged) {
         let effectiveNetworks: MonitoredNetworkItem[] = [];
+        const rawEnc = existing.pending_config_enc || existing.config_enc || null;
+        const prevDecrypted = rawEnc ? await decryptStationConfig(rawEnc, existing.device_token) : null;
+        const effectivePowerMode = hasPowerModeInput
+          ? body.power_mode
+          : (typeof prevDecrypted?.power_mode === "number" ? prevDecrypted.power_mode : 0);
+        const powerModeChanged = hasPowerModeInput && (!prevDecrypted || prevDecrypted.power_mode !== effectivePowerMode);
 
         if (hasNetworksInput) {
           const rawNets = body.networks as any[];
@@ -326,21 +334,18 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
           if (effectiveNetworks.length === 0) {
             return jsonResponse({ error: "At least one monitored Wi-Fi network is required" }, 400);
           }
-        } else {
-          const rawEnc = existing.pending_config_enc || existing.config_enc || null;
-          const prevDecrypted = rawEnc ? await decryptStationConfig(rawEnc, existing.device_token) : null;
-          if (prevDecrypted && Array.isArray(prevDecrypted.networks) && prevDecrypted.networks.length > 0) {
-            effectiveNetworks = prevDecrypted.networks;
-          }
+        } else if (prevDecrypted && Array.isArray(prevDecrypted.networks) && prevDecrypted.networks.length > 0) {
+          effectiveNetworks = prevDecrypted.networks;
         }
 
-        if (effectiveNetworks.length > 0 || renamed || descriptionChanged) {
+        if (effectiveNetworks.length > 0 || renamed || descriptionChanged || powerModeChanged) {
           const nextVer = (existing.config_version || 0) + 1;
           const envelope = await encryptStationConfig(
             {
               config_version: nextVer,
               station_id: effectiveStationId,
               description,
+              power_mode: effectivePowerMode,
               networks: effectiveNetworks
             },
             existing.device_token

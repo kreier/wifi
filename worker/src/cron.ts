@@ -16,52 +16,56 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
 
   console.log(`[Cron] Aggregating daily summaries for date ${yesterdayStr} (${startOfYesterday} to ${endOfYesterday})...`);
 
-  // 1. Aggregate yesterday's measurements into daily_summaries (uses idx_measurements_timestamp)
-  try {
-    await env.DB.prepare(`
-      INSERT OR REPLACE INTO daily_summaries (
-        station_id, date, ssid, sample_count,
-        assoc_min, assoc_avg, assoc_max,
-        dhcp_min, dhcp_avg, dhcp_max,
-        cf_min, cf_avg, cf_max,
-        google_min, google_avg, google_max
-      )
-      SELECT
-        station_id,
-        ? as date,
-        ssid,
-        COUNT(*) as sample_count,
-        MIN(CASE WHEN assoc_ms >= 0 THEN assoc_ms END) as assoc_min,
-        ROUND(AVG(CASE WHEN assoc_ms >= 0 THEN assoc_ms END), 1) as assoc_avg,
-        MAX(CASE WHEN assoc_ms >= 0 THEN assoc_ms END) as assoc_max,
-        MIN(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END) as dhcp_min,
-        ROUND(AVG(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END), 1) as dhcp_avg,
-        MAX(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END) as dhcp_max,
-        MIN(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END) as cf_min,
-        ROUND(AVG(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END), 1) as cf_avg,
-        MAX(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END) as cf_max,
-        MIN(CASE WHEN google_ms >= 0 THEN google_ms END) as google_min,
-        ROUND(AVG(CASE WHEN google_ms >= 0 THEN google_ms END), 1) as google_avg,
-        MAX(CASE WHEN google_ms >= 0 THEN google_ms END) as google_max
-      FROM measurements
-      WHERE timestamp >= ? AND timestamp < ?
-      GROUP BY station_id, ssid
-    `)
-    .bind(yesterdayStr, startOfYesterday, endOfYesterday)
-    .run();
-
-    console.log(`[Cron] Daily summaries aggregated successfully for ${yesterdayStr}.`);
-  } catch (err) {
-    console.error("[Cron] Error aggregating daily summaries:", err);
-  }
-
-  // Fetch registered stations directly (4 rows read instead of 44,000-row 3-table UNION!)
+  // Fetch registered stations directly first so all queries use per-station indexes (e.g. idx_measurements_station_time_desc)
   let stationList: { station_id: string }[] = [];
   try {
     const stationsResult = await env.DB.prepare("SELECT station_id FROM stations").all<{ station_id: string }>();
     stationList = stationsResult.results || [];
   } catch (err) {
     console.error("[Cron] Error fetching station list:", err);
+  }
+
+  // 1. Aggregate yesterday's measurements into daily_summaries (per-station indexed query via idx_measurements_station_time_desc)
+  try {
+    if (stationList.length > 0) {
+      const summaryStmts = stationList.map(st =>
+        env.DB.prepare(`
+          INSERT OR REPLACE INTO daily_summaries (
+            station_id, date, ssid, sample_count,
+            assoc_min, assoc_avg, assoc_max,
+            dhcp_min, dhcp_avg, dhcp_max,
+            cf_min, cf_avg, cf_max,
+            google_min, google_avg, google_max
+          )
+          SELECT
+            station_id,
+            ? as date,
+            ssid,
+            COUNT(*) as sample_count,
+            MIN(CASE WHEN assoc_ms >= 0 THEN assoc_ms END) as assoc_min,
+            ROUND(AVG(CASE WHEN assoc_ms >= 0 THEN assoc_ms END), 1) as assoc_avg,
+            MAX(CASE WHEN assoc_ms >= 0 THEN assoc_ms END) as assoc_max,
+            MIN(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END) as dhcp_min,
+            ROUND(AVG(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END), 1) as dhcp_avg,
+            MAX(CASE WHEN dhcp_ms >= 0 THEN dhcp_ms END) as dhcp_max,
+            MIN(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END) as cf_min,
+            ROUND(AVG(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END), 1) as cf_avg,
+            MAX(CASE WHEN cloudflare_ms >= 0 THEN cloudflare_ms END) as cf_max,
+            MIN(CASE WHEN google_ms >= 0 THEN google_ms END) as google_min,
+            ROUND(AVG(CASE WHEN google_ms >= 0 THEN google_ms END), 1) as google_avg,
+            MAX(CASE WHEN google_ms >= 0 THEN google_ms END) as google_max
+          FROM measurements
+          WHERE station_id = ? AND timestamp >= ? AND timestamp < ?
+          GROUP BY station_id, ssid
+        `)
+        .bind(yesterdayStr, st.station_id, startOfYesterday, endOfYesterday)
+      );
+      await env.DB.batch(summaryStmts);
+    }
+
+    console.log(`[Cron] Daily summaries aggregated successfully for ${yesterdayStr}.`);
+  } catch (err) {
+    console.error("[Cron] Error aggregating daily summaries:", err);
   }
 
   // 1b. Aggregate yesterday's 48 30-minute intervals into daily_30min_summaries
@@ -198,14 +202,8 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
   console.log(`[Cron] Purging raw records older than ${retentionCutoff} (30 days retention)...`);
 
   try {
-    // measurements has idx_measurements_timestamp so global DELETE is indexed
-    const purgeM = await env.DB.prepare("DELETE FROM measurements WHERE timestamp < ?")
-      .bind(retentionCutoff)
-      .run();
-    console.log(`[Cron] Purged ${purgeM.meta?.changes ?? 0} expired measurements.`);
-
-    // Per-station indexed purges for tables indexed on (station_id, timestamp/last_seen)
-    let totalPurgedAps = 0;
+    // Per-station indexed purges for tables indexed on (station_id, timestamp)
+    let totalPurgedM = 0;
     let totalPurgedBat = 0;
     let totalPurgedBt = 0;
     let totalPurgedCh = 0;
@@ -213,12 +211,12 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
     for (const st of stationList) {
       const sid = st.station_id;
       const results = await env.DB.batch([
-        env.DB.prepare("DELETE FROM station_discovered_aps WHERE station_id = ? AND last_seen < ?").bind(sid, retentionCutoff),
+        env.DB.prepare("DELETE FROM measurements WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
         env.DB.prepare("DELETE FROM station_battery_history WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
         env.DB.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
         env.DB.prepare("DELETE FROM station_channel_scans WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff)
       ]);
-      totalPurgedAps += results[0]?.meta?.changes ?? 0;
+      totalPurgedM += results[0]?.meta?.changes ?? 0;
       totalPurgedBat += results[1]?.meta?.changes ?? 0;
       totalPurgedBt += results[2]?.meta?.changes ?? 0;
       totalPurgedCh += results[3]?.meta?.changes ?? 0;
@@ -226,14 +224,13 @@ export async function handleScheduledMaintenance(_event: ScheduledEvent, env: En
       try {
         await env.DB.batch([
           env.DB.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
-          env.DB.prepare("DELETE FROM station_802154_scans WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff),
-          env.DB.prepare("DELETE FROM station_discovered_154_nodes WHERE station_id = ? AND last_seen < ?").bind(sid, retentionCutoff)
+          env.DB.prepare("DELETE FROM station_802154_scans WHERE station_id = ? AND timestamp < ?").bind(sid, retentionCutoff)
         ]);
       } catch {}
     }
 
     console.log(
-      `[Cron] Purged expired records — APs: ${totalPurgedAps}, Battery: ${totalPurgedBat}, BT: ${totalPurgedBt}, Channel scans: ${totalPurgedCh}.`
+      `[Cron] Purged expired records — Measurements: ${totalPurgedM}, Battery: ${totalPurgedBat}, BT: ${totalPurgedBt}, Channel scans: ${totalPurgedCh}.`
     );
 
     // Purge cached overviews older than 1 day

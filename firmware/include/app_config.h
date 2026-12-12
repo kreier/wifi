@@ -57,6 +57,7 @@ public:
         }
         config.hw.status_led_pin = prefs.getChar("led_pin", config.hw.status_led_pin);
         config.hw.rgb_led_pin = prefs.getChar("rgb_pin", config.hw.rgb_led_pin);
+        config.hw.led_active_low = prefs.getBool("led_inv", config.hw.led_active_low);
         config.hw.battery_pin = prefs.getChar("bat_pin", config.hw.battery_pin);
         config.hw.battery_divider = prefs.getFloat("bat_div", config.hw.battery_divider);
         config.hw.has_5ghz = prefs.getBool("has_5g", config.hw.has_5ghz);
@@ -64,6 +65,9 @@ public:
         config.hw.has_802154 = prefs.getBool("has_154", config.hw.has_802154);
 
         config.powerbank_keepalive = prefs.getBool("pb_alive", false);
+        config.light_sleep_enabled = prefs.getBool("ls_en", true);
+        config.power_mode = prefs.getUChar("pwr_mode", POWER_AUTO);
+        if (config.power_mode > POWER_ALWAYS_ON_2M) config.power_mode = POWER_AUTO;
         config.backup_enabled = prefs.getBool("bkp_en", false);
         String bkpSsid = prefs.getString("bkp_ssid", "S24");
         String bkpPass = prefs.getString("bkp_pass", "12345678");
@@ -114,6 +118,7 @@ public:
         prefs.putString("hw_name", config.hw.board_name);
         prefs.putChar("led_pin", config.hw.status_led_pin);
         prefs.putChar("rgb_pin", config.hw.rgb_led_pin);
+        prefs.putBool("led_inv", config.hw.led_active_low);
         prefs.putChar("bat_pin", config.hw.battery_pin);
         prefs.putFloat("bat_div", config.hw.battery_divider);
         prefs.putBool("has_5g", config.hw.has_5ghz);
@@ -121,6 +126,8 @@ public:
         prefs.putBool("has_154", config.hw.has_802154);
 
         prefs.putBool("pb_alive", config.powerbank_keepalive);
+        prefs.putBool("ls_en", config.light_sleep_enabled);
+        prefs.putUChar("pwr_mode", config.power_mode);
         prefs.putBool("bkp_en", config.backup_enabled);
         prefs.putString("bkp_ssid", config.backup_ssid);
         prefs.putString("bkp_pass", config.backup_pass);

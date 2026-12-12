@@ -15,6 +15,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.2] - 2026-12-12
+
+### Added
+- **Selectable Power Modes & Remote Sync (`app_state.h`, `app_config.h`, `app_main.h`, `captive_portal.h`, `api_client.h`, `admin.ts`, `frontend.ts`)**:
+  - Added 4 power operating modes (`POWER_AUTO = 0`, `POWER_DEEP_SLEEP_30M = 1`, `POWER_LIGHT_SLEEP_10M = 2`, `POWER_ALWAYS_ON_2M = 3`) selectable in the Captive Portal and remotely via the Edit Station modal in the Web UI (encrypted end-to-end).
+  - Persisted Deep Sleep cycle counters, active BLE timestamps, OTA/daily check timestamps (`s_rtc*` in `app_main.h`), and NTP sync epoch (`s_rtcLastNtpSyncTime` in `ntp_sync.h`) in `RTC_DATA_ATTR` so 30-minute Deep Sleep wakes preserve cadence.
+  - Added `enterDeepSleep()` with BOOT button wakeup (`EXT0` / `GPIO`) and `light_sleep_enabled` toggle (`ls_en`).
+- **ESP32-C5 Board Presets & Active-Low LED (`board_pins.h`, `captive_portal.h`, `led_controller.h`, `app_config.h`)**:
+  - Updated `BOARD_ESP32C5` preset for ESP32-C5 Mini (GPIO 23 active-low LED, no battery) and added `BOARD_ESP32C5_WAVESHARE` (RGB GPIO 27, Battery ADC GPIO 6 with `0.333f` divider).
+  - Persisted `led_active_low` (`led_inv`) in NVS, exposed `rgb_led_pin` in Captive Portal, and enabled `rgbLedWrite` for ESP32-C5.
+
+### Fixed
+- **ESP32-C5 `wifi_set_country()` Panic (`wifi_scanner.h`, `channel_analyzer.h`)**: Moved `wifi_country_t vnCountry` (`VN`, channels 1–13) into stack RAM because `esp_wifi_set_country()` mutates fields in-place.
+- **ESP32-C5 TLS Heap Exhaustion (`app_main.h`, `bluetooth_scanner.h`)**: Added `BluetoothScanner::releaseControllerMemory()`, split-core telemetry upload when contiguous heap is low (`< 32 KB` or no PSRAM), OTA heap guard (`>= 32 KB`), and post-upload `ESP.restart()` when BT memory was released.
+- **ESP32 `esp32dev` OTA Binary Size (`bluetooth_scanner.h`, `platformio.ini`)**: Replaced `BluetoothSerial` with raw ESP-IDF Bluedroid GAP discovery APIs, added `lib_ignore = BluetoothSerial`, and enabled `-fno-exceptions` to keep binaries within the `0x1E0000` OTA partition limit.
+- **CI Workflow (`build-release.yml`)**: Upgraded `actions/checkout` and `actions/setup-python` to `@v6` (Node 24).
+
+---
+
 ## [1.3.0] - 2026-12-10
 
 ### Added & Fixed (Dual-Band 2.4 GHz + 5 GHz Spectrum Support & ESP32-C5 Flash/Boot)
