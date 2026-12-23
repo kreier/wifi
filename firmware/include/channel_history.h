@@ -309,7 +309,7 @@ public:
         for (uint8_t idx : pendingIndices) {
             if (_slots[idx].has_5g) { any5g = true; break; }
         }
-        const size_t batchSize = any5g ? 2 : 6;
+        const size_t batchSize = (!psramFound() || ESP.getMaxAllocHeap() < 49152) ? 1 : (any5g ? 2 : 6);
         for (size_t b = 0; b < pendingIndices.size(); b += batchSize) {
             size_t endIdx = std::min(b + batchSize, pendingIndices.size());
 

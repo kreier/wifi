@@ -6,9 +6,11 @@
 #include <BLEDevice.h>
 #include <BLEScan.h>
 #include <BLEAdvertisedDevice.h>
+#if defined(CONFIG_BT_ENABLED)
+#include <esp_bt.h>
+#endif
 #if !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(CONFIG_IDF_TARGET_ESP32C5) && !defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(TARGET_C3_SUPERMINI) && !defined(TARGET_ESP32S3) && !defined(TARGET_ESP32C5) && !defined(TARGET_ESP32C6)
 #define HAS_CLASSIC_BT 1
-#include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_gap_bt_api.h>
 #endif
@@ -81,6 +83,19 @@ class BluetoothScanner {
 public:
     static void releaseControllerMemory() {
         BLEDevice::deinit(true);
+#if defined(CONFIG_BT_ENABLED)
+        if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) {
+            esp_bt_controller_disable();
+        }
+        if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+            esp_bt_controller_deinit();
+        }
+#if defined(HAS_CLASSIC_BT)
+        esp_bt_mem_release(ESP_BT_MODE_BTDM);
+#else
+        esp_bt_mem_release(ESP_BT_MODE_BLE);
+#endif
+#endif
     }
 
     static BluetoothScanResult performScan(uint32_t bleDurationSec = 4, uint32_t classicDurationMs = 2000, bool activeBleScan = false) {

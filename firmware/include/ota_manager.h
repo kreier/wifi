@@ -21,11 +21,27 @@ public:
 
         bool isCanaryLocal = pIsCanary ? *pIsCanary : false;
 
+        auto urlEncode = [](const String &s) -> String {
+            String out;
+            out.reserve(s.length() + 8);
+            for (size_t i = 0; i < s.length(); i++) {
+                char c = s[i];
+                if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~') {
+                    out += c;
+                } else {
+                    char buf[4];
+                    snprintf(buf, sizeof(buf), "%%%02X", (unsigned char)c);
+                    out += buf;
+                }
+            }
+            return out;
+        };
+
         String checkEndpoint = workerUrl;
         if (checkEndpoint.endsWith("/")) checkEndpoint.remove(checkEndpoint.length() - 1);
-        checkEndpoint += "/api/ota?station_id=" + stationId +
-                         "&version=" + currentVersion +
-                         "&board=" + String(hw.board_name) +
+        checkEndpoint += "/api/ota?station_id=" + urlEncode(stationId) +
+                         "&version=" + urlEncode(currentVersion) +
+                         "&board=" + urlEncode(String(hw.board_name)) +
                          "&canary=" + String(isCanaryLocal ? "1" : "0");
 
         Serial.printf("[OTA] Checking for firmware updates at: %s\n", checkEndpoint.c_str());
