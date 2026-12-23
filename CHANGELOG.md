@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.3] - 2026-12-23
+
+### Added & Fixed (Immediate Cold-Start Upload, Compact TLS Payloads & OTA URL Encoding)
+- **Immediate Cold-Start Snapshot & Backlog Upload (`app_main.h`)**:
+  - Added `_isFirstBootCycle` so Powered Mode executes an immediate initial scan, NTP sync, OTA check, network probe, and telemetry/history/spool upload right after boot before entering the 2-minute subcycle cadence.
+- **Compact TLS Payloads on Non-PSRAM / Fragmented Heap Boards (`app_main.h`, `channel_history.h`)**:
+  - Batched `ChannelHistory::submitPendingHistory()` and `SpoolManager` backlog uploads to `1` record per POST when `!psramFound() || ESP.getMaxAllocHeap() < 49152`.
+  - Capped `scan_survey` to the top 30 strongest APs and `ble_devices` to the top 25 devices (prioritizing sensors, then strongest RSSI; preserving all full-scan summary counts) on low-heap boards, eliminating `(-32512) SSL - Memory allocation failed` errors on ESP32-C5.
+- **BLE Controller Release & OTA URL Encoding (`bluetooth_scanner.h`, `ota_manager.h`)**:
+  - Updated `BluetoothScanner::releaseControllerMemory()` to explicitly disable/deinit the BT controller and call `esp_bt_mem_release()`, and wrapped the core upload in `tryUploadCore` with reactive BT-memory-release retry on non-PSRAM TLS failure.
+  - URL-encoded `station_id`, `version`, and `board` in `OtaManager::checkForUpdate()` so station names with spaces (e.g., `esp32c5 Mini`) no longer trigger `HTTP 400`.
+
+---
+
 ## [1.3.2] - 2026-12-12
 
 ### Added
