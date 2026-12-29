@@ -429,13 +429,15 @@
       margin-bottom: 2px;
     }
     .heatmap-row-label {
-      width: 44px;
-      min-width: 44px;
+      width: 54px;
+      min-width: 54px;
+      flex-shrink: 0;
       font-size: 0.72rem;
       font-weight: 600;
       color: var(--text-muted);
       text-align: right;
       padding-right: 6px;
+      white-space: nowrap;
     }
     .heatmap-cells-wrap {
       display: flex;
@@ -1023,7 +1025,7 @@
       <svg viewBox="0 0 24 24"><path d="M12 3c-4.97 0-9.44 2.02-12 5.29l1.41 1.42C3.59 7.02 7.55 5.17 12 5.17s8.41 1.85 10.59 4.54L24 8.29C21.44 5.02 16.97 3 12 3zm0 4.33c-3.69 0-7.01 1.5-9.02 3.91l1.42 1.41C6.07 10.97 8.87 9.67 12 9.67s5.93 1.3 7.6 3.01l1.42-1.41C19.01 8.83 15.69 7.33 12 7.33zm0 4.34c-2.4 0-4.57.97-6.04 2.54l1.42 1.42C8.42 14.54 10.09 13.67 12 13.67s3.58.87 4.62 1.96l1.42-1.42C16.57 12.64 14.4 11.67 12 11.67zM12 16c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
       <div>
         <span class="brand-title">WIFI Monitor</span>
-        <span class="brand-tag">v1.3.3</span>
+        <span class="brand-tag">v1.3.4</span>
       </div>
     </a>
     <div class="header-controls">
@@ -1241,7 +1243,11 @@
             <span id="channelHeatmapTitle" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">24-Hour Spectrum &amp; BLE Heatmap (13 Channels + BLE)</span>
             <span id="channelHeatmapSub" style="font-size: 0.72rem; color: var(--text-muted);">(48 &times; 30-min Intervals, 13 Wi-Fi Channels + Unique BLE Devices)</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+            <div style="display: inline-flex; align-items: center; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" onclick="event.stopPropagation()" title="Adjust heatmap color floor to the lowest recorded value in each field">
+              <button id="btnHeatmapFloorAbs" class="timeframe-btn active" onclick="setHeatmapFloorOffset(false)" title="Use fixed zero-based color scale">0-Base</button>
+              <button id="btnHeatmapFloorAuto" class="timeframe-btn" onclick="setHeatmapFloorOffset(true)" title="Map lowest recorded value in each field to the bottom of the color scale (missing data remains gray)">Auto Floor</button>
+            </div>
             <div style="display: flex; align-items: center; gap: 0.35rem;" onclick="event.stopPropagation()">
               <label for="heatmapPaletteSelect" style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Scheme:</label>
               <select id="heatmapPaletteSelect" onchange="changeHeatmapPalette(this.value)" style="padding: 0.2rem 0.45rem; font-size: 0.72rem; border-radius: 0.3rem; background: var(--input-bg); color: var(--text-main); border: 1px solid var(--card-border); outline: none;">
@@ -1260,7 +1266,7 @@
             <div style="display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap;">
               <span style="color: var(--text-muted); margin-right: 3px;">Airtime:</span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#0f2942; border-radius:2px;" title="&le; 2% (Quiet)"></span>
-              <span style="color:var(--text-muted); margin-right:2px;">&le;2%</span>
+              <span id="airtimeLegendLowText" style="color:var(--text-muted); margin-right:2px;">&le;2%</span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#0284c7; border-radius:2px;" title="2% - 5%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#06b6d4; border-radius:2px;" title="5% - 8%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#0d9488; border-radius:2px;" title="8% - 12%"></span>
@@ -1268,16 +1274,16 @@
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#22c55e; border-radius:2px;" title="16% - 20%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#84cc16; border-radius:2px;" title="20% - 25%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#eab308; border-radius:2px;" title="25% - 30%"></span>
-              <span style="color:var(--text-muted); margin-left:1px; margin-right:3px;">5–30%</span>
+              <span id="airtimeLegendMidText" style="color:var(--text-muted); margin-left:1px; margin-right:3px;">5–30%</span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#f97316; border-radius:2px;" title="30% - 40%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#ef4444; border-radius:2px;" title="40% - 55%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#dc2626; border-radius:2px;" title="55% - 70%"></span>
               <span class="airtime-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#d946ef; border-radius:2px;" title="&gt; 70% (Outlier Spike)"></span>
-              <span style="color:#d946ef; font-weight:600; margin-left:2px; margin-right:6px;">&gt;70% Spike</span>
+              <span id="airtimeLegendHighText" style="color:#d946ef; font-weight:600; margin-left:2px; margin-right:6px;">&gt;70% Spike</span>
               <span style="display:inline-block; width:1px; height:12px; background:var(--card-border); margin:0 4px;"></span>
               <span style="color: #38bdf8; font-weight: 600; margin-right: 3px;">BLE:</span>
               <span class="ble-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#0f2942; border-radius:2px;" title="0 devices"></span>
-              <span style="color:var(--text-muted); margin-right:2px;">0</span>
+              <span id="bleLegendLowText" style="color:var(--text-muted); margin-right:2px;">0</span>
               <span class="ble-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#06b6d4; border-radius:2px;" title="1 - 3 devices"></span>
               <span class="ble-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#10b981; border-radius:2px;" title="4 - 8 devices"></span>
               <span class="ble-legend-swatch" style="display:inline-block; width:12px; height:10px; background:#eab308; border-radius:2px;" title="9 - 15 devices"></span>
@@ -1309,6 +1315,10 @@
             <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" onclick="event.stopPropagation()">
               <button id="btnWeeklyModeMax" class="timeframe-btn active" onclick="setWeeklyHeatmapMode('max')">Max (Peak)</button>
               <button id="btnWeeklyModeAvg" class="timeframe-btn" onclick="setWeeklyHeatmapMode('avg')">Average</button>
+            </div>
+            <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" onclick="event.stopPropagation()" title="Adjust heatmap color floor to the lowest recorded value in each field">
+              <button id="btnWeeklyFloorAbs" class="timeframe-btn active" onclick="setHeatmapFloorOffset(false)" title="Use fixed zero-based color scale">0-Base</button>
+              <button id="btnWeeklyFloorAuto" class="timeframe-btn" onclick="setHeatmapFloorOffset(true)" title="Map lowest recorded value in each field to the bottom of the color scale (missing data remains gray)">Auto Floor</button>
             </div>
             <span id="weeklyHeatmapExpandIcon" style="font-size: 0.8rem; color: var(--text-muted);">▼</span>
           </div>
@@ -2620,7 +2630,7 @@
     <span>|</span>
     <a href="javascript:void(0)" onclick="openSettingsModal()" style="font-weight: 600; color: var(--primary);">⚙️ Settings</a>
     <span>|</span>
-    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.3.3)</a>
+    <a href="https://github.com/kreier/wifi" target="_blank">Repository (kreier/wifi v1.3.4)</a>
   </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
@@ -6343,6 +6353,28 @@
     }
 
     let currentHeatmapPalette = localStorage.getItem("wifi_heatmap_palette") || localStorage.getItem("t18_heatmap_palette") || "spectrum";
+    let currentHeatmapFloorOffset = localStorage.getItem("wifi_heatmap_floor_offset") === "true";
+
+    function syncHeatmapFloorButtons() {
+      const ids = [
+        ["btnHeatmapFloorAbs", false],
+        ["btnHeatmapFloorAuto", true],
+        ["btnWeeklyFloorAbs", false],
+        ["btnWeeklyFloorAuto", true]
+      ];
+      ids.forEach(function(pair) {
+        const el = document.getElementById(pair[0]);
+        if (el) el.className = (currentHeatmapFloorOffset === pair[1]) ? "timeframe-btn active" : "timeframe-btn";
+      });
+    }
+
+    function setHeatmapFloorOffset(enabled) {
+      currentHeatmapFloorOffset = !!enabled;
+      localStorage.setItem("wifi_heatmap_floor_offset", currentHeatmapFloorOffset ? "true" : "false");
+      syncHeatmapFloorButtons();
+      renderChannelHeatmap();
+      renderWeeklyHeatmaps();
+    }
 
     const HEATMAP_PALETTES = {
       spectrum: {
@@ -6374,7 +6406,7 @@
       renderWeeklyHeatmaps();
     }
 
-    function updateHeatmapLegends(palName, maxTarget, actualPeak) {
+    function updateHeatmapLegends(palName, maxTarget, actualPeak, actualMin, airtimeRange) {
       const pal = HEATMAP_PALETTES[palName || currentHeatmapPalette] || HEATMAP_PALETTES.spectrum;
       const airSwatches = document.querySelectorAll(".airtime-legend-swatch");
       airSwatches.forEach(function(sw, idx) {
@@ -6385,34 +6417,75 @@
         if (pal.ble[idx]) sw.style.backgroundColor = pal.ble[idx];
       });
 
-      const max = Math.max(10, maxTarget || 25);
-      const t1 = Math.max(1, Math.round(max * 0.15));
-      const t2 = Math.max(t1 + 1, Math.round(max * 0.35));
-      const t3 = Math.max(t2 + 1, Math.round(max * 0.60));
-      const t4 = Math.max(t3 + 1, Math.round(max * 0.85));
-
-      if (bleSwatches.length >= 6) {
-        bleSwatches[0].title = "0 devices (Quiet)";
-        bleSwatches[1].title = "1 – " + t1 + " devices";
-        bleSwatches[2].title = (t1 + 1) + " – " + t2 + " devices";
-        bleSwatches[3].title = (t2 + 1) + " – " + t3 + " devices";
-        bleSwatches[4].title = (t3 + 1) + " – " + t4 + " devices";
-        bleSwatches[5].title = "≥ " + (t4 + 1) + " devices (Peak: " + (actualPeak !== undefined ? actualPeak : max) + ")";
+      const airLowEl = document.getElementById("airtimeLegendLowText");
+      const airMidEl = document.getElementById("airtimeLegendMidText");
+      const airHighEl = document.getElementById("airtimeLegendHighText");
+      if (currentHeatmapFloorOffset && airtimeRange && airtimeRange.hasData) {
+        const aMin = airtimeRange.min;
+        const aMax = airtimeRange.max;
+        const aMid = aMin + (aMax - aMin) * 0.5;
+        if (airLowEl) airLowEl.innerText = aMin.toFixed(1) + "%";
+        if (airMidEl) airMidEl.innerText = aMid.toFixed(1) + "%";
+        if (airHighEl) airHighEl.innerText = aMax.toFixed(1) + "% Peak";
+      } else {
+        if (airLowEl) airLowEl.innerHTML = "&le;2%";
+        if (airMidEl) airMidEl.innerText = "5–30%";
+        if (airHighEl) airHighEl.innerHTML = "&gt;70% Spike";
       }
 
+      const bleLowEl = document.getElementById("bleLegendLowText");
       const bleMaxText = document.getElementById("bleLegendMaxText");
-      if (bleMaxText) {
-        if (actualPeak !== undefined && actualPeak > 0) {
-          bleMaxText.innerText = "Peak " + actualPeak + " (Scale " + max + ")";
-        } else {
-          bleMaxText.innerText = "Scale " + max + " Dev";
+
+      if (currentHeatmapFloorOffset && actualMin !== undefined && actualPeak !== undefined) {
+        const span = Math.max(0, actualPeak - actualMin);
+        if (bleSwatches.length >= 6) {
+          if (span === 0) {
+            for (let s = 0; s < 6; s++) bleSwatches[s].title = actualMin + " devices (constant floor)";
+          } else {
+            bleSwatches[0].title = actualMin + " devices (floor)";
+            bleSwatches[1].title = actualMin + " – " + Math.round(actualMin + span * 0.2) + " devices";
+            bleSwatches[2].title = Math.round(actualMin + span * 0.2) + " – " + Math.round(actualMin + span * 0.4) + " devices";
+            bleSwatches[3].title = Math.round(actualMin + span * 0.4) + " – " + Math.round(actualMin + span * 0.6) + " devices";
+            bleSwatches[4].title = Math.round(actualMin + span * 0.6) + " – " + Math.round(actualMin + span * 0.8) + " devices";
+            bleSwatches[5].title = "≥ " + Math.round(actualMin + span * 0.8) + " devices (Peak: " + actualPeak + ")";
+          }
+        }
+        if (bleLowEl) bleLowEl.innerText = String(actualMin);
+        if (bleMaxText) bleMaxText.innerText = "Floor " + actualMin + " – Peak " + actualPeak;
+      } else {
+        const max = Math.max(10, maxTarget || 25);
+        const t1 = Math.max(1, Math.round(max * 0.15));
+        const t2 = Math.max(t1 + 1, Math.round(max * 0.35));
+        const t3 = Math.max(t2 + 1, Math.round(max * 0.60));
+        const t4 = Math.max(t3 + 1, Math.round(max * 0.85));
+
+        if (bleSwatches.length >= 6) {
+          bleSwatches[0].title = "0 devices (Quiet)";
+          bleSwatches[1].title = "1 – " + t1 + " devices";
+          bleSwatches[2].title = (t1 + 1) + " – " + t2 + " devices";
+          bleSwatches[3].title = (t2 + 1) + " – " + t3 + " devices";
+          bleSwatches[4].title = (t3 + 1) + " – " + t4 + " devices";
+          bleSwatches[5].title = "≥ " + (t4 + 1) + " devices (Peak: " + (actualPeak !== undefined ? actualPeak : max) + ")";
+        }
+        if (bleLowEl) bleLowEl.innerText = "0";
+        if (bleMaxText) {
+          if (actualPeak !== undefined && actualPeak > 0) {
+            bleMaxText.innerText = "Peak " + actualPeak + " (Scale " + max + ")";
+          } else {
+            bleMaxText.innerText = "Scale " + max + " Dev";
+          }
         }
       }
     }
 
-    function getAirtimeHeatmapColor(pct, palName) {
+    function getAirtimeHeatmapColor(pct, palName, floorRange) {
       if (pct === null || pct === undefined || isNaN(pct)) return 'rgba(100, 116, 139, 0.15)';
       const pal = (HEATMAP_PALETTES[palName || currentHeatmapPalette] || HEATMAP_PALETTES.spectrum).airtime;
+      if (currentHeatmapFloorOffset && floorRange && floorRange.hasData) {
+        if (floorRange.max <= floorRange.min) return pal[0];
+        const norm = Math.max(0, Math.min(1, (pct - floorRange.min) / (floorRange.max - floorRange.min)));
+        return pal[Math.min(11, Math.floor(norm * 12))];
+      }
       if (pct <= 2) return pal[0];
       if (pct <= 5) return pal[1];
       if (pct <= 8) return pal[2];
@@ -6427,9 +6500,19 @@
       return pal[11];
     }
 
-    function getBleHeatmapColor(count, palName, maxTarget) {
+    function getBleHeatmapColor(count, palName, maxTarget, floorMin) {
       if (count === null || count === undefined || isNaN(count)) return 'rgba(100, 116, 139, 0.15)';
       const pal = (HEATMAP_PALETTES[palName || currentHeatmapPalette] || HEATMAP_PALETTES.spectrum).ble;
+      if (currentHeatmapFloorOffset && floorMin !== undefined && maxTarget !== undefined) {
+        if (maxTarget <= floorMin) return pal[0];
+        const norm = Math.max(0, Math.min(1, (count - floorMin) / (maxTarget - floorMin)));
+        if (norm <= 0) return pal[0];
+        if (norm <= 0.2) return pal[1];
+        if (norm <= 0.4) return pal[2];
+        if (norm <= 0.6) return pal[3];
+        if (norm <= 0.8) return pal[4];
+        return pal[5];
+      }
       if (count <= 0) return pal[0];
       const max = Math.max(10, maxTarget || 25);
       const t1 = Math.max(1, Math.round(max * 0.15));
@@ -6485,6 +6568,7 @@
     }
 
     function renderChannelHeatmap() {
+      syncHeatmapFloorButtons();
       const pSel = document.getElementById("heatmapPaletteSelect");
       if (pSel && pSel.value !== currentHeatmapPalette) pSel.value = currentHeatmapPalette;
       updateHeatmapLegends(currentHeatmapPalette);
@@ -6647,12 +6731,30 @@
       headerRow.appendChild(headerCols);
       container.appendChild(headerRow);
 
+      // Compute per-band airtime ranges for Auto Floor offset scaling
+      const airtimeRange2g = { hasData: false, min: Infinity, max: -Infinity };
+      const airtimeRange5g = { hasData: false, min: Infinity, max: -Infinity };
+      allHeatmapChannels.forEach(function(ch) {
+        const range = (ch > 14) ? airtimeRange5g : airtimeRange2g;
+        for (let i = 0; i < 48; i++) {
+          const cd = matrix[ch][i];
+          if (cd && cd.count > 0) {
+            const avgAir = cd.sumAirtime / cd.count;
+            range.hasData = true;
+            if (avgAir < range.min) range.min = avgAir;
+            if (avgAir > range.max) range.max = avgAir;
+          }
+        }
+      });
+
       // 2. Render 2.4 GHz (Ch 1-13) + 5 GHz Channel Rows
       allHeatmapChannels.forEach(function(ch, idx) {
         if (idx === ch2gList.length && ch5gList.length > 0) {
           const divRow = document.createElement("div");
           divRow.style.cssText = "font-size:0.68rem; font-weight:700; color:#a78bfa; text-transform:uppercase; letter-spacing:0.5px; margin:6px 0 3px 0; padding-top:4px; border-top:1px dashed rgba(167,139,250,0.3);";
-          divRow.innerText = "5 GHz Band (Ch 36–165)";
+          divRow.innerText = currentHeatmapFloorOffset && airtimeRange5g.hasData
+            ? ("5 GHz Band (Ch 36–165 • Floor " + airtimeRange5g.min.toFixed(1) + "% – Peak " + airtimeRange5g.max.toFixed(1) + "%)")
+            : "5 GHz Band (Ch 36–165)";
           container.appendChild(divRow);
         }
         const row = document.createElement("div");
@@ -6666,6 +6768,7 @@
 
         const cellsWrap = document.createElement("div");
         cellsWrap.className = "heatmap-cells-wrap";
+        const chRange = (ch > 14) ? airtimeRange5g : airtimeRange2g;
 
         for (let i = 0; i < 48; i++) {
           const cell = document.createElement("div");
@@ -6679,7 +6782,7 @@
 
           if (cellData) {
             const avgAir = cellData.sumAirtime / cellData.count;
-            const color = getAirtimeHeatmapColor(avgAir, currentHeatmapPalette);
+            const color = getAirtimeHeatmapColor(avgAir, currentHeatmapPalette, chRange);
             cell.style.background = color;
             const tipText = 'Ch ' + ch + ' (' + bandLabel + ', ' + timeLabel + ' - ' + endTimeLabel + '): ' + avgAir.toFixed(1) + '% airtime, ' + cellData.dataFrames.toLocaleString() + ' data, ' + cellData.mgmtFrames.toLocaleString() + ' mgmt, ' + cellData.ctrlFrames.toLocaleString() + ' ctrl, ' + cellData.transmitters + ' transmitters';
             cell.title = tipText;
@@ -6714,15 +6817,26 @@
 
       // 3. Render Unique BLE Devices Row
       let max24hBle = 0;
+      let min24hBle = Infinity;
+      let has24hBle = false;
       for (let i = 0; i < 48; i++) {
         const bData = bleSlots[i];
         if (bData && bData.count > 0) {
           const devCount = Math.round(bData.sumUnique / bData.count);
+          has24hBle = true;
           if (devCount > max24hBle) max24hBle = devCount;
+          if (devCount < min24hBle) min24hBle = devCount;
         }
       }
+      if (!has24hBle) min24hBle = 0;
       const dynamicBleMax24h = Math.max(10, Math.ceil(max24hBle / 5) * 5);
-      updateHeatmapLegends(currentHeatmapPalette, dynamicBleMax24h, max24hBle);
+      updateHeatmapLegends(
+        currentHeatmapPalette,
+        currentHeatmapFloorOffset ? max24hBle : dynamicBleMax24h,
+        max24hBle,
+        currentHeatmapFloorOffset ? (has24hBle ? min24hBle : undefined) : undefined,
+        airtimeRange2g
+      );
 
       const bleRow = document.createElement("div");
       bleRow.className = "heatmap-row";
@@ -6751,7 +6865,12 @@
 
         if (bData) {
           const devCount = Math.round(bData.sumUnique / bData.count);
-          const color = getBleHeatmapColor(devCount, currentHeatmapPalette, dynamicBleMax24h);
+          const color = getBleHeatmapColor(
+            devCount,
+            currentHeatmapPalette,
+            currentHeatmapFloorOffset ? max24hBle : dynamicBleMax24h,
+            currentHeatmapFloorOffset ? min24hBle : undefined
+          );
           cell.style.background = color;
           cell.title = 'BLE Devices (' + timeLabel + ' - ' + endTimeLabel + '): ' + devCount + ' unique devices, ' + bData.totalMacs + ' MACs (' + bData.randomMacs + ' RPA, ' + bData.publicMacs + ' Public)';
 
@@ -7266,6 +7385,7 @@
       const btnAvg = document.getElementById("btnWeeklyModeAvg");
       if (btnMax) btnMax.className = (currentWeeklyHeatmapMode === "max") ? "timeframe-btn active" : "timeframe-btn";
       if (btnAvg) btnAvg.className = (currentWeeklyHeatmapMode === "avg") ? "timeframe-btn active" : "timeframe-btn";
+      syncHeatmapFloorButtons();
 
       const mainTitleEl = document.getElementById("weeklyHeatmapMainTitle");
       const mainSubEl = document.getElementById("weeklyHeatmapMainSub");
@@ -7503,6 +7623,7 @@
         const spacer = document.createElement("div");
         spacer.className = "heatmap-row-label";
         spacer.style.width = "78px";
+        spacer.style.minWidth = "78px";
         spacer.style.fontSize = "0.65rem";
         spacer.innerText = "Timeslot";
         headerRow.appendChild(spacer);
@@ -7526,6 +7647,19 @@
       }
 
       function renderWifiBandWeeklyMatrix(targetContainer, hoverEl, mat, emptyMsg, labelColor) {
+        const matRange = { hasData: false, min: Infinity, max: -Infinity };
+        for (let dIdx = 0; dIdx < numDays; dIdx++) {
+          for (let slot = 0; slot < 48; slot++) {
+            const cd = mat[dIdx][slot];
+            if (cd && cd.count > 0) {
+              const avgAir = cd.sumAirtime / cd.count;
+              const mv = (currentWeeklyHeatmapMode === "avg") ? avgAir : cd.peakAirtime;
+              matRange.hasData = true;
+              if (mv < matRange.min) matRange.min = mv;
+              if (mv > matRange.max) matRange.max = mv;
+            }
+          }
+        }
         targetContainer.appendChild(createTimeHeaderRow());
         for (let dIdx = 0; dIdx < numDays; dIdx++) {
           const d = days[dIdx];
@@ -7535,6 +7669,7 @@
           const label = document.createElement("div");
           label.className = "heatmap-row-label";
           label.style.width = "78px";
+          label.style.minWidth = "78px";
           label.style.fontSize = "0.68rem";
           label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
           label.style.color = (dIdx === numDays - 1) ? (labelColor || "var(--primary)") : "var(--text-muted)";
@@ -7558,7 +7693,7 @@
             if (cellData.count > 0) {
               const avgAir = cellData.sumAirtime / cellData.count;
               const metricVal = (currentWeeklyHeatmapMode === "avg") ? avgAir : cellData.peakAirtime;
-              const color = getAirtimeHeatmapColor(metricVal, currentHeatmapPalette);
+              const color = getAirtimeHeatmapColor(metricVal, currentHeatmapPalette, matRange);
               cell.style.background = color;
               if (currentWeeklyHeatmapMode === "avg") {
                 cell.title = d.dayLabel + ' (' + timeRange + '): ' + avgAir.toFixed(1) + '% avg, ' + cellData.peakAirtime.toFixed(1) + '% peak (Ch ' + (cellData.peakChannel || 'all') + ')';
@@ -7625,41 +7760,63 @@
 
       // --- 2. Bluetooth Activity Heatmap ---
       let maxPeriodBle = 0;
+      let minPeriodBle = Infinity;
+      let hasPeriodBle = false;
       for (let dIdx = 0; dIdx < numDays; dIdx++) {
         for (let slot = 0; slot < 48; slot++) {
           const cell = btMatrix[dIdx][slot];
           if (cell && cell.count > 0) {
             const val = (currentWeeklyHeatmapMode === "avg") ? Math.round(cell.sumUnique / cell.count) : cell.maxUnique;
-            if (val > maxPeriodBle) {
-              maxPeriodBle = val;
-            }
+            hasPeriodBle = true;
+            if (val > maxPeriodBle) maxPeriodBle = val;
+            if (val < minPeriodBle) minPeriodBle = val;
           }
         }
       }
+      if (!hasPeriodBle) minPeriodBle = 0;
       const dynamicBleMaxPeriod = Math.max(10, Math.ceil(maxPeriodBle / 5) * 5);
 
       const btBadge = document.getElementById("weeklyBtLegendBadge");
-      if (btBadge) {
-        const modeLabel = (currentWeeklyHeatmapMode === "avg") ? "Peak Avg " : "Peak ";
-        btBadge.innerHTML = '<span style="color:#38bdf8; font-weight:600;">(Dynamic ' + numDays + '-Day Scale: ' + modeLabel + maxPeriodBle + ' &bull; Scale 0–' + dynamicBleMaxPeriod + ' devices)</span>';
-      }
       const btLegendWrap = document.getElementById("weeklyBtLegendWrap");
-      if (btLegendWrap) {
-        const pal = (HEATMAP_PALETTES[currentHeatmapPalette] || HEATMAP_PALETTES.spectrum).ble;
-        const t1 = Math.max(1, Math.round(dynamicBleMaxPeriod * 0.15));
-        const t2 = Math.max(t1 + 1, Math.round(dynamicBleMaxPeriod * 0.35));
-        const t3 = Math.max(t2 + 1, Math.round(dynamicBleMaxPeriod * 0.60));
-        const t4 = Math.max(t3 + 1, Math.round(dynamicBleMaxPeriod * 0.85));
-        btLegendWrap.innerHTML =
-          '<span style="color:var(--text-muted); margin-right:2px;">Scale:</span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[0] + '; border-radius:2px;" title="0 devices"></span>' +
-          '<span style="color:var(--text-muted); margin-right:2px;">0</span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[1] + '; border-radius:2px;" title="1 – ' + t1 + ' devices"></span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[2] + '; border-radius:2px;" title="' + (t1+1) + ' – ' + t2 + ' devices"></span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[3] + '; border-radius:2px;" title="' + (t2+1) + ' – ' + t3 + ' devices"></span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[4] + '; border-radius:2px;" title="' + (t3+1) + ' – ' + t4 + ' devices"></span>' +
-          '<span style="display:inline-block; width:12px; height:10px; background:' + pal[5] + '; border-radius:2px;" title="≥ ' + (t4+1) + ' devices (Peak ' + maxPeriodBle + ')"></span>' +
-          '<span style="color:#38bdf8; font-weight:600; margin-left:2px;">≥' + (t4+1) + '</span>';
+      const btPal = (HEATMAP_PALETTES[currentHeatmapPalette] || HEATMAP_PALETTES.spectrum).ble;
+      if (currentHeatmapFloorOffset && hasPeriodBle) {
+        const span = Math.max(0, maxPeriodBle - minPeriodBle);
+        if (btBadge) {
+          btBadge.innerHTML = '<span style="color:#38bdf8; font-weight:600;">(Auto Floor ' + numDays + '-Day Scale: Floor ' + minPeriodBle + ' – Peak ' + maxPeriodBle + ' devices)</span>';
+        }
+        if (btLegendWrap) {
+          btLegendWrap.innerHTML =
+            '<span style="color:var(--text-muted); margin-right:2px;">Floor:</span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[0] + '; border-radius:2px;" title="' + minPeriodBle + ' devices (floor)"></span>' +
+            '<span style="color:var(--text-muted); margin-right:2px;">' + minPeriodBle + '</span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[1] + '; border-radius:2px;" title="' + minPeriodBle + ' – ' + Math.round(minPeriodBle + span * 0.2) + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[2] + '; border-radius:2px;" title="' + Math.round(minPeriodBle + span * 0.2) + ' – ' + Math.round(minPeriodBle + span * 0.4) + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[3] + '; border-radius:2px;" title="' + Math.round(minPeriodBle + span * 0.4) + ' – ' + Math.round(minPeriodBle + span * 0.6) + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[4] + '; border-radius:2px;" title="' + Math.round(minPeriodBle + span * 0.6) + ' – ' + Math.round(minPeriodBle + span * 0.8) + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[5] + '; border-radius:2px;" title="≥ ' + Math.round(minPeriodBle + span * 0.8) + ' devices (Peak ' + maxPeriodBle + ')"></span>' +
+            '<span style="color:#38bdf8; font-weight:600; margin-left:2px;">' + maxPeriodBle + '</span>';
+        }
+      } else {
+        if (btBadge) {
+          const modeLabel = (currentWeeklyHeatmapMode === "avg") ? "Peak Avg " : "Peak ";
+          btBadge.innerHTML = '<span style="color:#38bdf8; font-weight:600;">(Dynamic ' + numDays + '-Day Scale: ' + modeLabel + maxPeriodBle + ' &bull; Scale 0–' + dynamicBleMaxPeriod + ' devices)</span>';
+        }
+        if (btLegendWrap) {
+          const t1 = Math.max(1, Math.round(dynamicBleMaxPeriod * 0.15));
+          const t2 = Math.max(t1 + 1, Math.round(dynamicBleMaxPeriod * 0.35));
+          const t3 = Math.max(t2 + 1, Math.round(dynamicBleMaxPeriod * 0.60));
+          const t4 = Math.max(t3 + 1, Math.round(dynamicBleMaxPeriod * 0.85));
+          btLegendWrap.innerHTML =
+            '<span style="color:var(--text-muted); margin-right:2px;">Scale:</span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[0] + '; border-radius:2px;" title="0 devices"></span>' +
+            '<span style="color:var(--text-muted); margin-right:2px;">0</span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[1] + '; border-radius:2px;" title="1 – ' + t1 + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[2] + '; border-radius:2px;" title="' + (t1+1) + ' – ' + t2 + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[3] + '; border-radius:2px;" title="' + (t2+1) + ' – ' + t3 + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[4] + '; border-radius:2px;" title="' + (t3+1) + ' – ' + t4 + ' devices"></span>' +
+            '<span style="display:inline-block; width:12px; height:10px; background:' + btPal[5] + '; border-radius:2px;" title="≥ ' + (t4+1) + ' devices (Peak ' + maxPeriodBle + ')"></span>' +
+            '<span style="color:#38bdf8; font-weight:600; margin-left:2px;">≥' + (t4+1) + '</span>';
+        }
       }
 
       btContainer.appendChild(createTimeHeaderRow());
@@ -7673,6 +7830,7 @@
         const label = document.createElement("div");
         label.className = "heatmap-row-label";
         label.style.width = "78px";
+        label.style.minWidth = "78px";
         label.style.fontSize = "0.68rem";
         label.style.fontWeight = (dIdx === numDays - 1) ? "700" : "500";
         label.style.color = (dIdx === numDays - 1) ? "#38bdf8" : "var(--text-muted)";
@@ -7696,8 +7854,13 @@
           const avgDev = cellData.count > 0 ? Math.round(cellData.sumUnique / cellData.count) : 0;
           const devVal = (currentWeeklyHeatmapMode === "avg") ? avgDev : cellData.maxUnique;
 
-          if (cellData.count > 0 && devVal > 0) {
-            const color = getBleHeatmapColor(devVal, currentHeatmapPalette, dynamicBleMaxPeriod);
+          if (cellData.count > 0 && (devVal > 0 || currentHeatmapFloorOffset)) {
+            const color = getBleHeatmapColor(
+              devVal,
+              currentHeatmapPalette,
+              currentHeatmapFloorOffset ? maxPeriodBle : dynamicBleMaxPeriod,
+              currentHeatmapFloorOffset ? minPeriodBle : undefined
+            );
             cell.style.background = color;
             if (currentWeeklyHeatmapMode === "avg") {
               cell.title = d.dayLabel + ' (' + timeRange + '): ' + avgDev + ' avg unique devices (' + cellData.maxUnique + ' peak, ' + cellData.classicTotal + ' Classic)';

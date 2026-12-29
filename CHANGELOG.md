@@ -15,6 +15,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.4] - 2026-12-29
+
+### Added & Fixed (Web UI — Heatmap Auto-Floor Scaling & Safari Label Wrap Fix)
+- **Adjustable Heatmap Zero-Offset (`worker/src/frontend.ts`)**:
+  - Added a synced `0-Base` / `Auto Floor` toggle switch (persisted in `localStorage` as `wifi_heatmap_floor_offset`) to both the 24-Hour Spectrum & BLE Heatmap and the 7d/14d/28d Historical Heatmaps.
+  - In `Auto Floor` mode, each field (2.4 GHz airtime, 5 GHz airtime, 24h BLE, and each historical band/BLE matrix) maps its lowest observed value to the bottom color stop and its peak to the top color stop, while missing/no-data cells remain neutral gray. Legends update dynamically to show the exact floor and peak values, and hover tooltips continue to report true unshifted measurements.
+- **Safari 5 GHz Channel Label Wrap Fix (`worker/src/frontend.ts`)**:
+  - Widened `.heatmap-row-label` from `44px` to `54px` and added `white-space: nowrap; flex-shrink: 0;` (plus explicit `minWidth: "78px"` on historical heatmap labels). Under `box-sizing: border-box`, `44px` minus `6px` right padding left only `38px`, causing 3-digit 5 GHz labels (e.g., `Ch 149`, `Ch 153`, `Ch 157`, `Ch 161`, `Ch 165`) to wrap and double row height in Safari.
+- **Firmware unchanged**: Remains at `v1.3.3`.
+
+---
+
 ## [1.3.3] - 2026-12-23
 
 ### Added & Fixed (Immediate Cold-Start Upload, Compact TLS Payloads & OTA URL Encoding)
