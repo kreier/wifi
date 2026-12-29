@@ -291,7 +291,7 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
         <td class="num">${formatNum(r.read_queries)}</td>
         <td class="num">${formatNum(r.write_queries)}</td>
         <td class="num">${formatBytes(r.database_size_bytes)}</td>
-        <td>${r.note ? `<span class="note-tag">${escapeHtml(r.note)}</span>` : `<span class="muted">—</span>`}</td>
+        <td class="note-cell">${r.note ? `<span class="note-tag">${escapeHtml(r.note)}</span>` : `<span class="muted">—</span>`}</td>
       </tr>
     `;
   }).join("");
@@ -348,15 +348,17 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
     .tooltip .tt-note { margin-top:0.25rem; color:#7dd3fc; font-size:0.72rem; }
     table { width:100%; border-collapse:collapse; font-size:0.84rem; }
     th, td { text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); }
-    th { color:var(--muted); font-size:0.73rem; text-transform:uppercase; letter-spacing:0.04em; }
-    td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    th { color:var(--muted); font-size:0.73rem; text-transform:uppercase; letter-spacing:0.04em; vertical-align:bottom; white-space:nowrap; }
+    .th-sub { display:block; font-size:0.64rem; font-weight:500; text-transform:none; letter-spacing:0; color:var(--muted); opacity:0.85; margin-top:2px; }
+    td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    td.note-cell { max-width:240px; }
     .mono { font-family: ui-monospace, monospace; white-space:nowrap; }
     .pct { color:var(--muted); font-size:0.75rem; }
     .ok { color:#34d399; }
     .warn { color:#fbbf24; }
     .danger { color:#f87171; font-weight:700; }
     .muted { color:var(--muted); }
-    .note-tag { background:rgba(56,189,248,0.16); color:#7dd3fc; padding:2px 8px; border-radius:6px; font-size:0.76rem; }
+    .note-tag { display:inline-block; max-width:100%; background:rgba(56,189,248,0.16); color:#7dd3fc; padding:2px 8px; border-radius:6px; font-size:0.76rem; line-height:1.35; white-space:normal; overflow-wrap:anywhere; }
     .show-more-wrap { text-align:center; padding-top:0.75rem; }
   </style>
 </head>
@@ -431,8 +433,8 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
         <thead>
           <tr>
             <th>UTC Date</th>
-            <th class="num">Rows Read (% of 5M)</th>
-            <th class="num">Rows Written (% of 100k)</th>
+            <th class="num">Rows Read<span class="th-sub">(% of 5M)</span></th>
+            <th class="num">Rows Written<span class="th-sub">(% of 100k)</span></th>
             <th class="num">Read Queries</th>
             <th class="num">Write Queries</th>
             <th class="num">DB Size</th>
