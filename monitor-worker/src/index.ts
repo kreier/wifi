@@ -264,34 +264,27 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
   const paused = isPaused(env);
   const hasToken = Boolean(env.CF_API_TOKEN);
   const chronological = [...rows].reverse();
-  const maxReads = Math.max(100_000, ...chronological.map(r => r.rows_read));
-  const maxWrites = Math.max(10_000, ...chronological.map(r => r.rows_written));
+  const safeJson = JSON.stringify(chronological).replace(/</g, "\\u003c");
 
-  const barsHtml = chronological.map(r => {
-    const readPct = Math.min(100, Math.round((r.rows_read / maxReads) * 100));
-    const writePct = Math.min(100, Math.round((r.rows_written / maxWrites) * 100));
-    const readColor = r.rows_read > DAILY_READ_LIMIT * 0.8 ? "#ef4444" : (r.rows_read > DAILY_READ_LIMIT * 0.4 ? "#f59e0b" : "#38bdf8");
-    const writeColor = r.rows_written > DAILY_WRITE_LIMIT * 0.8 ? "#ef4444" : "#10b981";
-    const label = r.date.slice(5);
-    const title = `${r.date}: ${formatNum(r.rows_read)} reads (${((r.rows_read / DAILY_READ_LIMIT) * 100).toFixed(1)}%), ${formatNum(r.rows_written)} writes (${((r.rows_written / DAILY_WRITE_LIMIT) * 100).toFixed(1)}%)${r.note ? " — " + r.note : ""}`;
-    return `
-      <div class="bar-col" title="${escapeHtml(title)}">
-        <div class="bar-pair">
-          <div class="bar" style="height:${Math.max(2, readPct)}%; background:${readColor};"></div>
-          <div class="bar" style="height:${Math.max(2, writePct)}%; background:${writeColor};"></div>
-        </div>
-        <div class="bar-label">${escapeHtml(label)}</div>
-      </div>
-    `;
-  }).join("");
+  // KPI strip: pick latest complete day when today is just a tiny partial snapshot
+  const latest = rows[0] || null;
+  const completeDay = (rows.length >= 2 && latest && latest.write_queries < 200 && rows[1].write_queries >= 200) ? rows[1] : latest;
+  const completeIdx = completeDay ? rows.indexOf(completeDay) : -1;
+  const prev7 = completeIdx >= 0 ? rows.slice(completeIdx, completeIdx + 7) : [];
+  const avg7Writes = prev7.length > 0 ? Math.round(prev7.reduce((s, r) => s + r.rows_written, 0) / prev7.length) : 0;
+  const avg7Reads = prev7.length > 0 ? Math.round(prev7.reduce((s, r) => s + r.rows_read, 0) / prev7.length) : 0;
+  const latestSize = rows.find(r => r.database_size_bytes != null && r.database_size_bytes > 0)?.database_size_bytes ?? null;
+  const writePctLatest = completeDay ? ((completeDay.rows_written / DAILY_WRITE_LIMIT) * 100).toFixed(1) : "0.0";
+  const readPctLatest = completeDay ? ((completeDay.rows_read / DAILY_READ_LIMIT) * 100).toFixed(1) : "0.0";
 
-  const tableRows = rows.map(r => {
+  const tableRows = rows.map((r, idx) => {
     const readPct = ((r.rows_read / DAILY_READ_LIMIT) * 100).toFixed(2);
     const writePct = ((r.rows_written / DAILY_WRITE_LIMIT) * 100).toFixed(2);
     const readCls = r.rows_read > DAILY_READ_LIMIT * 0.8 ? "danger" : (r.rows_read > DAILY_READ_LIMIT * 0.3 ? "warn" : "ok");
     const writeCls = r.rows_written > DAILY_WRITE_LIMIT * 0.8 ? "danger" : (r.rows_written > DAILY_WRITE_LIMIT * 0.5 ? "warn" : "ok");
+    const extraCls = idx >= 60 ? ` class="extra-row" style="display:none;"` : "";
     return `
-      <tr>
+      <tr${extraCls}>
         <td class="mono">${escapeHtml(r.date)}</td>
         <td class="num ${readCls}">${formatNum(r.rows_read)} <span class="pct">(${readPct}%)</span></td>
         <td class="num ${writeCls}">${formatNum(r.rows_written)} <span class="pct">(${writePct}%)</span></td>
@@ -310,38 +303,61 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>D1 Daily Utilization Monitor — wifi-mon-db</title>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f8fafc; --muted:#94a3b8; }
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f8fafc; --muted:#94a3b8; --blue:#38bdf8; --green:#10b981; --purple:#a78bfa; --amber:#f59e0b; --red:#ef4444; }
     * { box-sizing: border-box; }
-    body { margin:0; padding:1.5rem; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }
-    .wrap { max-width: 1100px; margin: 0 auto; }
-    h1 { margin: 0 0 0.25rem; font-size: 1.4rem; display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap; }
-    .pill { font-size:0.75rem; padding:0.2rem 0.6rem; border-radius:999px; font-weight:600; }
+    body { margin:0; padding:1.25rem; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    h1 { margin: 0 0 0.25rem; font-size: 1.35rem; display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap; }
+    .pill { font-size:0.72rem; padding:0.2rem 0.6rem; border-radius:999px; font-weight:600; }
     .pill.active { background:rgba(16,185,129,0.2); color:#34d399; border:1px solid rgba(16,185,129,0.4); }
     .pill.paused { background:rgba(245,158,11,0.2); color:#fbbf24; border:1px solid rgba(245,158,11,0.4); }
     .pill.missing { background:rgba(239,68,68,0.2); color:#f87171; border:1px solid rgba(239,68,68,0.4); }
-    .sub { color:var(--muted); font-size:0.88rem; margin-bottom:1.25rem; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1rem 1.25rem; margin-bottom:1.25rem; }
-    .alert { background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); border-radius:10px; padding:0.9rem 1rem; margin-bottom:1.25rem; font-size:0.88rem; line-height:1.5; }
+    .sub { color:var(--muted); font-size:0.86rem; margin-bottom:1.1rem; }
+    .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap:0.75rem; margin-bottom:1.1rem; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:0.75rem 0.95rem; }
+    .kpi-label { font-size:0.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; }
+    .kpi-val { font-size:1.22rem; font-weight:700; margin-top:0.2rem; font-variant-numeric:tabular-nums; }
+    .kpi-sub { font-size:0.74rem; color:var(--muted); margin-top:0.15rem; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1rem 1.2rem; margin-bottom:1.15rem; }
+    .alert { background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); border-radius:10px; padding:0.9rem 1rem; margin-bottom:1.15rem; font-size:0.86rem; line-height:1.5; }
     .alert code { background:rgba(15,23,42,0.7); padding:2px 6px; border-radius:4px; }
-    .chart { display:flex; align-items:flex-end; gap:6px; height:160px; padding-top:12px; overflow-x:auto; }
-    .bar-col { flex:1; min-width:26px; display:flex; flex-direction:column; align-items:center; height:100%; justify-content:flex-end; }
-    .bar-pair { display:flex; align-items:flex-end; gap:2px; width:100%; height:130px; justify-content:center; }
-    .bar { width:10px; border-radius:3px 3px 0 0; transition:opacity 0.15s; }
-    .bar-col:hover .bar { opacity:0.8; }
-    .bar-label { font-size:0.65rem; color:var(--muted); margin-top:4px; white-space:nowrap; }
-    .legend { display:flex; gap:1rem; font-size:0.78rem; color:var(--muted); margin-bottom:0.5rem; }
-    .dot { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:5px; vertical-align:middle; }
-    table { width:100%; border-collapse:collapse; font-size:0.86rem; }
-    th, td { text-align:left; padding:0.55rem 0.65rem; border-bottom:1px solid var(--border); }
-    th { color:var(--muted); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em; }
+    .toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.65rem; margin-bottom:0.75rem; }
+    .btn-group { display:flex; background:rgba(15,23,42,0.65); border:1px solid var(--border); border-radius:8px; padding:2px; gap:2px; }
+    .btn { background:transparent; border:none; color:var(--muted); font-size:0.76rem; font-weight:600; padding:0.28rem 0.65rem; border-radius:6px; cursor:pointer; transition:all 0.12s; }
+    .btn:hover { color:var(--text); }
+    .btn.active { background:#334155; color:var(--text); }
+    .chart-meta { font-size:0.76rem; color:var(--muted); margin-bottom:0.5rem; display:flex; flex-wrap:wrap; gap:0.85rem; align-items:center; }
+    .dot { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+    .chart-shell { position:relative; display:flex; gap:0.5rem; width:100%; height:205px; }
+    .y-axis { display:flex; flex-direction:column; justify-content:space-between; align-items:flex-end; font-size:0.68rem; color:var(--muted); padding-bottom:22px; min-width:44px; font-variant-numeric:tabular-nums; }
+    .plot-wrap { position:relative; flex:1 1 0; min-width:0; display:flex; flex-direction:column; }
+    .plot { position:relative; flex:1; display:flex; align-items:flex-end; gap:clamp(2px, 0.4vw, 6px); width:100%; overflow:hidden; border-bottom:1px solid var(--border); }
+    .grid-line { position:absolute; left:0; right:0; border-top:1px dashed rgba(148,163,184,0.18); pointer-events:none; }
+    .limit-line { position:absolute; left:0; right:0; border-top:1.5px dashed rgba(239,68,68,0.72); pointer-events:none; z-index:2; }
+    .limit-tag { position:absolute; right:4px; top:-15px; font-size:0.63rem; color:#f87171; background:rgba(15,23,42,0.85); padding:0 4px; border-radius:3px; }
+    .bar-col { flex:1 1 0; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; position:relative; z-index:1; cursor:crosshair; border-radius:3px 3px 0 0; }
+    .bar-col:hover { background:rgba(148,163,184,0.08); }
+    .bar-pair { display:flex; align-items:flex-end; justify-content:center; gap:2px; width:100%; height:100%; padding:0 1px; }
+    .bar { width:44%; max-width:14px; min-width:2px; border-radius:2px 2px 0 0; transition:height 0.18s ease, opacity 0.12s; }
+    .bar.single { width:72%; max-width:24px; }
+    .note-dot { position:absolute; top:4px; width:6px; height:6px; border-radius:50%; background:var(--blue); box-shadow:0 0 0 2px rgba(15,23,42,0.9); pointer-events:none; }
+    .x-axis { display:flex; width:100%; height:22px; padding-top:4px; gap:clamp(2px, 0.4vw, 6px); overflow:hidden; }
+    .x-tick { flex:1 1 0; min-width:0; text-align:center; font-size:0.63rem; color:var(--muted); white-space:nowrap; overflow:visible; }
+    .tooltip { position:fixed; z-index:50; pointer-events:none; background:#0b1220; border:1px solid #475569; border-radius:8px; padding:0.55rem 0.7rem; font-size:0.76rem; line-height:1.45; box-shadow:0 10px 28px rgba(0,0,0,0.45); max-width:280px; display:none; }
+    .tooltip strong { color:#fff; }
+    .tooltip .tt-note { margin-top:0.25rem; color:#7dd3fc; font-size:0.72rem; }
+    table { width:100%; border-collapse:collapse; font-size:0.84rem; }
+    th, td { text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); font-size:0.73rem; text-transform:uppercase; letter-spacing:0.04em; }
     td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
-    .mono { font-family: ui-monospace, monospace; }
-    .pct { color:var(--muted); font-size:0.76rem; }
+    .mono { font-family: ui-monospace, monospace; white-space:nowrap; }
+    .pct { color:var(--muted); font-size:0.75rem; }
     .ok { color:#34d399; }
     .warn { color:#fbbf24; }
     .danger { color:#f87171; font-weight:700; }
     .muted { color:var(--muted); }
-    .note-tag { background:rgba(56,189,248,0.16); color:#7dd3fc; padding:2px 8px; border-radius:6px; font-size:0.78rem; }
+    .note-tag { background:rgba(56,189,248,0.16); color:#7dd3fc; padding:2px 8px; border-radius:6px; font-size:0.76rem; }
+    .show-more-wrap { text-align:center; padding-top:0.75rem; }
   </style>
 </head>
 <body>
@@ -361,12 +377,53 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
       <code>curl -X POST "https://wifi-d1-monitor.kreier.workers.dev/api/collect?days=30"</code>
     </div>` : ""}
 
-    <div class="card">
-      <div class="legend">
-        <span><span class="dot" style="background:#38bdf8;"></span>Rows Read (normalized to max ${formatNum(maxReads)})</span>
-        <span><span class="dot" style="background:#10b981;"></span>Rows Written (normalized to max ${formatNum(maxWrites)})</span>
+    ${completeDay ? `
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-label">Latest Full Day Reads</div>
+        <div class="kpi-val" style="color:var(--blue);">${formatNum(completeDay.rows_read)}</div>
+        <div class="kpi-sub">${escapeHtml(completeDay.date)} &bull; ${readPctLatest}% of 5M</div>
       </div>
-      ${chronological.length > 0 ? `<div class="chart">${barsHtml}</div>` : `<div class="muted" style="padding:1rem 0;">No daily usage rows recorded yet.</div>`}
+      <div class="kpi">
+        <div class="kpi-label">Latest Full Day Writes</div>
+        <div class="kpi-val" style="color:${completeDay.rows_written > DAILY_WRITE_LIMIT * 0.8 ? "var(--red)" : "var(--green)"};">${formatNum(completeDay.rows_written)}</div>
+        <div class="kpi-sub">${escapeHtml(completeDay.date)} &bull; ${writePctLatest}% of 100k</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">7-Day Avg (R / W)</div>
+        <div class="kpi-val">${formatNum(avg7Writes)} <span style="font-size:0.78rem;font-weight:500;color:var(--muted);">w/d</span></div>
+        <div class="kpi-sub">${formatNum(avg7Reads)} reads/day</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Database Size</div>
+        <div class="kpi-val" style="color:var(--purple);">${formatBytes(latestSize)}</div>
+        <div class="kpi-sub">${rows.length} day${rows.length === 1 ? "" : "s"} recorded</div>
+      </div>
+    </div>` : ""}
+
+    <div class="card">
+      <div class="toolbar">
+        <div class="btn-group" id="rangeGroup">
+          <button class="btn" data-range="14">14d</button>
+          <button class="btn" data-range="30">30d</button>
+          <button class="btn" data-range="all">All</button>
+        </div>
+        <div class="btn-group" id="metricGroup">
+          <button class="btn" data-metric="both">Both</button>
+          <button class="btn" data-metric="reads">Reads</button>
+          <button class="btn" data-metric="writes">Writes</button>
+          <button class="btn" data-metric="size">DB Size</button>
+        </div>
+      </div>
+      <div class="chart-meta" id="chartMeta"></div>
+      ${chronological.length > 0 ? `
+      <div class="chart-shell">
+        <div class="y-axis" id="yAxis"></div>
+        <div class="plot-wrap">
+          <div class="plot" id="chartPlot"></div>
+          <div class="x-axis" id="xAxis"></div>
+        </div>
+      </div>` : `<div class="muted" style="padding:1rem 0;">No daily usage rows recorded yet.</div>`}
     </div>
 
     <div class="card" style="overflow-x:auto;">
@@ -386,8 +443,278 @@ function renderHtml(rows: DailyUsageRow[], env: Env): string {
           ${tableRows || `<tr><td colspan="7" class="muted" style="text-align:center; padding:1.5rem;">No records yet. Trigger POST /api/collect?days=30 after setting CF_API_TOKEN.</td></tr>`}
         </tbody>
       </table>
+      ${rows.length > 60 ? `<div class="show-more-wrap"><button class="btn" id="showAllRowsBtn" style="border:1px solid var(--border); padding:0.35rem 0.9rem;">Show all ${rows.length} rows</button></div>` : ""}
     </div>
   </div>
+
+  <div class="tooltip" id="chartTooltip"></div>
+  <script type="application/json" id="d1-rows">${safeJson}</script>
+  <script>
+    (function () {
+      const READ_LIMIT = ${DAILY_READ_LIMIT};
+      const WRITE_LIMIT = ${DAILY_WRITE_LIMIT};
+      const rawRows = JSON.parse(document.getElementById("d1-rows").textContent || "[]");
+      const plot = document.getElementById("chartPlot");
+      const xAxis = document.getElementById("xAxis");
+      const yAxis = document.getElementById("yAxis");
+      const meta = document.getElementById("chartMeta");
+      const tooltip = document.getElementById("chartTooltip");
+      if (!plot || rawRows.length === 0) return;
+
+      let range = localStorage.getItem("d1mon_range") || "30";
+      let metric = localStorage.getItem("d1mon_metric") || "both";
+      if (!["14", "30", "all"].includes(range)) range = "30";
+      if (!["both", "reads", "writes", "size"].includes(metric)) metric = "both";
+
+      function fmtCompact(n) {
+        if (n >= 1000000) return (n / 1000000).toFixed(n >= 10000000 ? 0 : 1) + "M";
+        if (n >= 1000) return (n / 1000).toFixed(n >= 100000 ? 0 : 1) + "k";
+        return String(Math.round(n));
+      }
+      function fmtBytesCompact(b) {
+        if (!b || b <= 0) return "0";
+        if (b >= 1073741824) return (b / 1073741824).toFixed(1) + "G";
+        if (b >= 1048576) return (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + "M";
+        return (b / 1024).toFixed(0) + "K";
+      }
+      function fmtNum(n) { return Math.round(n).toLocaleString("en-US"); }
+      function fmtBytes(b) {
+        if (b == null || b <= 0) return "—";
+        if (b >= 1048576) return (b / 1048576).toFixed(2) + " MB";
+        return (b / 1024).toFixed(1) + " KB";
+      }
+      function esc(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function buildBuckets(src, r) {
+        const subset = r === "all" ? src : src.slice(-Number(r));
+        if (subset.length === 0) return { bucketDays: 1, buckets: [] };
+        let bucketDays = 1;
+        if (subset.length > 210) bucketDays = 14;
+        else if (subset.length > 93) bucketDays = 7;
+        else if (subset.length > 62) bucketDays = 3;
+        else if (subset.length > 31) bucketDays = 2;
+
+        if (bucketDays === 1) {
+          return {
+            bucketDays: 1,
+            buckets: subset.map(d => ({
+              label: d.date.slice(5),
+              rangeLabel: d.date,
+              days: 1,
+              reads: d.rows_read || 0,
+              writes: d.rows_written || 0,
+              peakReads: d.rows_read || 0,
+              peakWrites: d.rows_written || 0,
+              rq: d.read_queries || 0,
+              wq: d.write_queries || 0,
+              size: d.database_size_bytes || 0,
+              notes: d.note ? [d.note] : []
+            }))
+          };
+        }
+
+        const out = [];
+        for (let i = 0; i < subset.length; i += bucketDays) {
+          const chunk = subset.slice(i, i + bucketDays);
+          const n = chunk.length;
+          const first = chunk[0].date;
+          const last = chunk[n - 1].date;
+          const sumR = chunk.reduce((s, d) => s + (d.rows_read || 0), 0);
+          const sumW = chunk.reduce((s, d) => s + (d.rows_written || 0), 0);
+          const sumRQ = chunk.reduce((s, d) => s + (d.read_queries || 0), 0);
+          const sumWQ = chunk.reduce((s, d) => s + (d.write_queries || 0), 0);
+          const maxSize = Math.max(0, ...chunk.map(d => d.database_size_bytes || 0));
+          out.push({
+            label: first.slice(5),
+            rangeLabel: first === last ? first : (first + " → " + last + " (" + n + "d avg)"),
+            days: n,
+            reads: sumR / n,
+            writes: sumW / n,
+            peakReads: Math.max(...chunk.map(d => d.rows_read || 0)),
+            peakWrites: Math.max(...chunk.map(d => d.rows_written || 0)),
+            rq: sumRQ / n,
+            wq: sumWQ / n,
+            size: maxSize,
+            notes: chunk.map(d => d.note).filter(Boolean)
+          });
+        }
+        return { bucketDays, buckets: out };
+      }
+
+      function showTooltip(e, b) {
+        const readPct = ((b.reads / READ_LIMIT) * 100).toFixed(1);
+        const writePct = ((b.writes / WRITE_LIMIT) * 100).toFixed(1);
+        const peakHtml = b.days > 1
+          ? '<div style="color:#94a3b8;">Peak day: ' + fmtNum(b.peakReads) + ' r / ' + fmtNum(b.peakWrites) + ' w</div>'
+          : '';
+        const notesHtml = b.notes.length
+          ? '<div class="tt-note">' + b.notes.map(esc).join("<br/>") + '</div>'
+          : '';
+        tooltip.innerHTML =
+          '<strong>' + esc(b.rangeLabel) + '</strong>' +
+          '<div><span style="color:#38bdf8;">Reads:</span> ' + fmtNum(b.reads) + ' (' + readPct + '%)</div>' +
+          '<div><span style="color:#10b981;">Writes:</span> ' + fmtNum(b.writes) + ' (' + writePct + '%)</div>' +
+          '<div style="color:#cbd5e1;">Queries: ' + fmtNum(b.rq) + ' r / ' + fmtNum(b.wq) + ' w</div>' +
+          '<div><span style="color:#a78bfa;">DB Size:</span> ' + fmtBytes(b.size) + '</div>' +
+          peakHtml + notesHtml;
+        tooltip.style.display = "block";
+        const pad = 12;
+        const rect = tooltip.getBoundingClientRect();
+        let x = e.clientX + pad;
+        let y = e.clientY - rect.height - pad;
+        if (x + rect.width > window.innerWidth - 8) x = e.clientX - rect.width - pad;
+        if (y < 8) y = e.clientY + pad;
+        tooltip.style.left = x + "px";
+        tooltip.style.top = y + "px";
+      }
+
+      function render() {
+        document.querySelectorAll("#rangeGroup .btn").forEach(el => {
+          el.classList.toggle("active", el.getAttribute("data-range") === range);
+        });
+        document.querySelectorAll("#metricGroup .btn").forEach(el => {
+          el.classList.toggle("active", el.getAttribute("data-metric") === metric);
+        });
+
+        const { bucketDays, buckets } = buildBuckets(rawRows, range);
+        const maxR = Math.max(100000, ...buckets.map(b => b.reads));
+        const maxW = Math.max(10000, ...buckets.map(b => b.writes));
+        const maxS = Math.max(1048576, ...buckets.map(b => b.size));
+
+        const scaleR = maxR * 1.05;
+        const scaleW = (metric === "writes" && maxW >= WRITE_LIMIT * 0.45) ? Math.max(WRITE_LIMIT * 1.05, maxW * 1.05) : maxW * 1.05;
+        const scaleS = maxS * 1.08;
+
+        const bucketNote = bucketDays > 1
+          ? '<span style="color:#cbd5e1;">Grouped: ' + bucketDays + '-day avg (' + buckets.length + ' bars)</span>'
+          : '<span style="color:#cbd5e1;">' + buckets.length + ' daily bars</span>';
+        const noteDotLegend = buckets.some(b => b.notes.length > 0)
+          ? '<span><span class="dot" style="background:#38bdf8;border-radius:50%;"></span>Note / Release</span>'
+          : '';
+
+        if (metric === "both") {
+          meta.innerHTML =
+            '<span><span class="dot" style="background:#38bdf8;"></span>Reads (max ' + fmtNum(maxR) + ')</span>' +
+            '<span><span class="dot" style="background:#10b981;"></span>Writes (max ' + fmtNum(maxW) + ')</span>' +
+            noteDotLegend + bucketNote;
+          yAxis.innerHTML = '<span>100%</span><span>50%</span><span>0</span>';
+        } else if (metric === "reads") {
+          meta.innerHTML =
+            '<span><span class="dot" style="background:#38bdf8;"></span>Rows Read (limit 5M/day)</span>' +
+            noteDotLegend + bucketNote;
+          yAxis.innerHTML = '<span>' + fmtCompact(scaleR) + '</span><span>' + fmtCompact(scaleR / 2) + '</span><span>0</span>';
+        } else if (metric === "writes") {
+          meta.innerHTML =
+            '<span><span class="dot" style="background:#10b981;"></span>Rows Written (limit 100k/day)</span>' +
+            noteDotLegend + bucketNote;
+          yAxis.innerHTML = '<span>' + fmtCompact(scaleW) + '</span><span>' + fmtCompact(scaleW / 2) + '</span><span>0</span>';
+        } else {
+          meta.innerHTML =
+            '<span><span class="dot" style="background:#a78bfa;"></span>D1 Database Size</span>' +
+            noteDotLegend + bucketNote;
+          yAxis.innerHTML = '<span>' + fmtBytesCompact(scaleS) + '</span><span>' + fmtBytesCompact(scaleS / 2) + '</span><span>0</span>';
+        }
+
+        plot.innerHTML =
+          '<div class="grid-line" style="top:0;"></div>' +
+          '<div class="grid-line" style="top:50%;"></div>';
+
+        if (metric === "writes" && WRITE_LIMIT <= scaleW) {
+          const bottomPct = (WRITE_LIMIT / scaleW) * 100;
+          const line = document.createElement("div");
+          line.className = "limit-line";
+          line.style.bottom = bottomPct.toFixed(2) + "%";
+          line.innerHTML = '<span class="limit-tag" style="top:' + (bottomPct > 86 ? "2px" : "-15px") + ';">100k limit</span>';
+          plot.appendChild(line);
+        }
+
+        xAxis.innerHTML = "";
+        const maxTicks = window.innerWidth < 560 ? 5 : 9;
+        const tickStep = Math.max(1, Math.ceil(buckets.length / maxTicks));
+
+        buckets.forEach((b, i) => {
+          const col = document.createElement("div");
+          col.className = "bar-col";
+
+          const pair = document.createElement("div");
+          pair.className = "bar-pair";
+
+          if (metric === "both" || metric === "reads") {
+            const br = document.createElement("div");
+            br.className = "bar" + (metric === "reads" ? " single" : "");
+            const pct = Math.max(1.5, Math.min(100, (b.reads / scaleR) * 100));
+            br.style.height = pct.toFixed(2) + "%";
+            br.style.background = b.reads > READ_LIMIT * 0.8 ? "#ef4444" : (b.reads > READ_LIMIT * 0.4 ? "#f59e0b" : "#38bdf8");
+            pair.appendChild(br);
+          }
+
+          if (metric === "both" || metric === "writes") {
+            const bw = document.createElement("div");
+            bw.className = "bar" + (metric === "writes" ? " single" : "");
+            const pct = Math.max(1.5, Math.min(100, (b.writes / scaleW) * 100));
+            bw.style.height = pct.toFixed(2) + "%";
+            bw.style.background = b.writes > WRITE_LIMIT * 0.8 ? "#ef4444" : (b.writes > WRITE_LIMIT * 0.5 ? "#f59e0b" : "#10b981");
+            pair.appendChild(bw);
+          }
+
+          if (metric === "size") {
+            const bs = document.createElement("div");
+            bs.className = "bar single";
+            const pct = b.size > 0 ? Math.max(2, Math.min(100, (b.size / scaleS) * 100)) : 0;
+            bs.style.height = pct.toFixed(2) + "%";
+            bs.style.background = "#a78bfa";
+            pair.appendChild(bs);
+          }
+
+          col.appendChild(pair);
+          if (b.notes.length > 0) {
+            const nd = document.createElement("span");
+            nd.className = "note-dot";
+            col.appendChild(nd);
+          }
+
+          col.addEventListener("mousemove", e => showTooltip(e, b));
+          col.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+          col.addEventListener("click", e => showTooltip(e, b));
+          plot.appendChild(col);
+
+          const tick = document.createElement("div");
+          tick.className = "x-tick";
+          const showLabel = (i === 0 || i === buckets.length - 1 || i % tickStep === 0);
+          tick.textContent = showLabel ? b.label : "";
+          xAxis.appendChild(tick);
+        });
+      }
+
+      document.querySelectorAll("#rangeGroup .btn").forEach(el => {
+        el.addEventListener("click", () => {
+          range = el.getAttribute("data-range");
+          localStorage.setItem("d1mon_range", range);
+          render();
+        });
+      });
+      document.querySelectorAll("#metricGroup .btn").forEach(el => {
+        el.addEventListener("click", () => {
+          metric = el.getAttribute("data-metric");
+          localStorage.setItem("d1mon_metric", metric);
+          render();
+        });
+      });
+
+      const showAllBtn = document.getElementById("showAllRowsBtn");
+      if (showAllBtn) {
+        showAllBtn.addEventListener("click", () => {
+          document.querySelectorAll(".extra-row").forEach(tr => { tr.style.display = ""; });
+          showAllBtn.parentElement.style.display = "none";
+        });
+      }
+
+      window.addEventListener("resize", render);
+      render();
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -474,14 +801,14 @@ export default {
         return jsonResponse({ success: true, date, note });
       }
 
-      // GET / -> Simple HTML dashboard
+      // GET / -> Responsive HTML dashboard (up to 365 days, auto-bucketed in chart)
       if (path === "/" && request.method === "GET") {
         await ensureTableExists(env);
         const res = await env.DB.prepare(`
           SELECT date, database_id, rows_read, rows_written, read_queries, write_queries, database_size_bytes, note, recorded_at
           FROM d1_usage_daily
           ORDER BY date DESC
-          LIMIT 60
+          LIMIT 365
         `).all<DailyUsageRow>();
         return new Response(renderHtml(res.results || [], env), {
           status: 200,

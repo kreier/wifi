@@ -527,7 +527,7 @@ export interface BatteryHistoryRecord {
 }
 
 export interface OutlierRecord {
-  id: number;
+  id: number | string;
   table: string;
   station_id: string;
   timestamp: number;

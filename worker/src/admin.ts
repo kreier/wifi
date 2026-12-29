@@ -648,7 +648,7 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
         return jsonResponse({ error: "No outlier items specified for deletion" }, 400);
       }
 
-      const count = await db.deleteOutlierItems(items as Array<{ table: string; id: number; station_id?: string; timestamp?: number }>);
+      const count = await db.deleteOutlierItems(items as Array<{ table: string; id: number | string; station_id?: string; timestamp?: number }>);
       const affectedStations = new Set(items.map((i: { station_id?: string }) => i.station_id).filter(Boolean));
       if (affectedStations.size === 1) {
         invalidateMemoryCache(Array.from(affectedStations)[0] as string);

@@ -231,8 +231,9 @@ export async function handleScheduledMaintenance(event: ScheduledEvent, env: Env
               station_id, date, interval_index, start_timestamp,
               channel_max_airtime, ble_max_unique, classic_max, battery_mv, z154_max_pkts
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(station_id, date, interval_index) DO UPDATE SET
-              start_timestamp = excluded.start_timestamp,
+            ON CONFLICT(station_id, start_timestamp) DO UPDATE SET
+              date = excluded.date,
+              interval_index = excluded.interval_index,
               channel_max_airtime = CASE
                 WHEN ? AND (
                   LENGTH(excluded.channel_max_airtime) >= LENGTH(COALESCE(daily_30min_summaries.channel_max_airtime, '[]'))
@@ -293,6 +294,19 @@ export async function handleScheduledMaintenance(event: ScheduledEvent, env: Env
     console.log(
       `[Cron] Purged expired records — Measurements: ${totalPurgedM}, Battery: ${totalPurgedBat}, BT: ${totalPurgedBt}, Channel scans: ${totalPurgedCh}.`
     );
+
+    // Strip historical BLE devices_json older than 24h (keeps 24h "Recently Seen" view intact while preventing DB bloat)
+    const btJsonCutoff = now - 86400;
+    let totalPrunedBtJson = 0;
+    for (const st of stationList) {
+      try {
+        const res = await env.DB.prepare(
+          "UPDATE station_bluetooth_summary SET devices_json = NULL WHERE station_id = ? AND timestamp < ? AND devices_json IS NOT NULL"
+        ).bind(st.station_id, btJsonCutoff).run();
+        totalPrunedBtJson += res.meta?.changes ?? 0;
+      } catch {}
+    }
+    console.log(`[Cron] Cleared devices_json from ${totalPrunedBtJson} historical BT summary rows (>24h).`);
 
     const purgeCache = await env.DB.prepare("DELETE FROM station_overview_cache WHERE cached_at < ?")
       .bind(now - 86400)

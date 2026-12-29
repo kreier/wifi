@@ -73,10 +73,10 @@ export class Database {
       "ALTER TABLE station_latest_scan ADD COLUMN discovered_aps_json TEXT",
       "ALTER TABLE station_latest_802154 ADD COLUMN discovered_nodes_json TEXT",
       `CREATE TABLE IF NOT EXISTS station_ble_sensor_readings (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, station_id TEXT NOT NULL, timestamp INTEGER NOT NULL,
-        mac TEXT NOT NULL, name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
-        battery INTEGER, rssi INTEGER, UNIQUE(station_id, mac, timestamp)
-      )`,
+        station_id TEXT NOT NULL, timestamp INTEGER NOT NULL, mac TEXT NOT NULL,
+        name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
+        battery INTEGER, rssi INTEGER, PRIMARY KEY (station_id, timestamp, mac)
+      ) WITHOUT ROWID`,
       `CREATE TABLE IF NOT EXISTS station_latest_ble_sensors (
         station_id TEXT NOT NULL, mac TEXT NOT NULL, timestamp INTEGER NOT NULL,
         name TEXT, vendor TEXT, ble_ver TEXT, temp_c REAL, humidity REAL,
@@ -306,7 +306,7 @@ export class Database {
                 microsoft_ms, facebook_ms, netflix_ms, apple_ms,
                 gateway_ms, dns_ipv4_ms, dns_ipv6_ms, scan_duration_ms, battery_mv, status
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT(station_id, ssid, timestamp) DO UPDATE SET
+              ON CONFLICT(station_id, timestamp, ssid) DO UPDATE SET
                 bssid = excluded.bssid,
                 channel = excluded.channel,
                 rssi = excluded.rssi,
@@ -1186,7 +1186,7 @@ export class Database {
           INSERT INTO station_ble_sensor_readings (
             station_id, timestamp, mac, name, vendor, ble_ver, temp_c, humidity, battery, rssi
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(station_id, mac, timestamp) DO UPDATE SET
+          ON CONFLICT(station_id, timestamp, mac) DO UPDATE SET
             name = COALESCE(NULLIF(excluded.name, ''), station_ble_sensor_readings.name),
             temp_c = COALESCE(excluded.temp_c, station_ble_sensor_readings.temp_c),
             humidity = COALESCE(excluded.humidity, station_ble_sensor_readings.humidity),
@@ -1291,7 +1291,7 @@ export class Database {
     const cutoff = Math.floor(Date.now() / 1000) - (hours * 3600);
     try {
       const res = await this.db.prepare(`
-        SELECT id, station_id, timestamp, mac, name, vendor, ble_ver, temp_c, humidity, battery, rssi
+        SELECT station_id, timestamp, mac, name, vendor, ble_ver, temp_c, humidity, battery, rssi
         FROM station_ble_sensor_readings
         WHERE station_id = ? AND timestamp >= ?
         ORDER BY timestamp ASC
@@ -1513,7 +1513,7 @@ export class Database {
     const cutoff = Math.floor(Date.now() / 1000) - (hours * 3600);
     try {
       const res = await this.db.prepare(`
-        SELECT id, station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
+        SELECT station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
                ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
                ble_audio, ble_other, classic_total, scan_duration_ms,
                scan_mode, ble_4_count, ble_5_count, ble_sensors
@@ -1710,7 +1710,7 @@ export class Database {
     const history: BluetoothRecord[] = [];
     try {
       const res = await this.db.prepare(`
-        SELECT id, station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
+        SELECT station_id, timestamp, ble_total_packets, ble_total_macs, ble_unique_devices,
                ble_random_macs, ble_public_macs, ble_beacons, ble_smartphones, ble_wearables,
                ble_audio, ble_other, classic_total, scan_duration_ms, devices_json,
                scan_mode, ble_4_count, ble_5_count, ble_sensors
@@ -1819,8 +1819,9 @@ export class Database {
         INSERT INTO daily_30min_summaries (
           station_id, date, interval_index, start_timestamp, channel_max_airtime, ble_max_unique, classic_max, battery_mv, z154_max_pkts
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(station_id, date, interval_index) DO UPDATE SET
-          start_timestamp = excluded.start_timestamp,
+        ON CONFLICT(station_id, start_timestamp) DO UPDATE SET
+          date = excluded.date,
+          interval_index = excluded.interval_index,
           channel_max_airtime = COALESCE(excluded.channel_max_airtime, daily_30min_summaries.channel_max_airtime),
           ble_max_unique = MAX(daily_30min_summaries.ble_max_unique, excluded.ble_max_unique),
           classic_max = MAX(daily_30min_summaries.classic_max, excluded.classic_max),
@@ -2000,7 +2001,7 @@ export class Database {
     const startTs = Math.floor(Date.UTC(year, 0, 1) / 1000);
     const endTs = Math.floor(Date.UTC(year + 1, 0, 1) / 1000);
 
-    // Always query by station_id to use idx_measurements_station_time_desc (avoids full table scan)
+    // Always query by station_id to scan PRIMARY KEY (station_id, timestamp, ssid) directly
     if (stationId && stationId.trim() !== "" && stationId !== "all") {
       const results = await this.db
         .prepare(`
@@ -2302,9 +2303,9 @@ export class Database {
     const outliers: OutlierRecord[] = [];
     const hasStation = stationId && stationId.trim() !== "" && stationId !== "all";
 
-    // 1. Bluetooth Summaries
+    // 1. Bluetooth Summaries (WITHOUT ROWID PK: station_id, timestamp)
     let btQuery = `
-      SELECT id, station_id, timestamp, ble_unique_devices, ble_total_packets, ble_total_macs, classic_total
+      SELECT station_id, timestamp, ble_unique_devices, ble_total_packets, ble_total_macs, classic_total
       FROM station_bluetooth_summary
       WHERE (ble_unique_devices > 100 OR ble_unique_devices < 0 OR classic_total > 50 OR classic_total < 0)
     `;
@@ -2334,7 +2335,7 @@ export class Database {
           reason = `Classic Bluetooth device count (${r.classic_total}) exceeds threshold (> 50)`;
         }
         outliers.push({
-          id: r.id,
+          id: String(r.timestamp),
           table: "station_bluetooth_summary",
           station_id: r.station_id,
           timestamp: r.timestamp,
@@ -2347,9 +2348,9 @@ export class Database {
       }
     }
 
-    // 2. Daily 30-min Summaries
+    // 2. Daily 30-min Summaries (WITHOUT ROWID PK: station_id, start_timestamp)
     let d30Query = `
-      SELECT id, station_id, date, interval_index, start_timestamp, ble_max_unique, classic_max
+      SELECT station_id, date, interval_index, start_timestamp, ble_max_unique, classic_max
       FROM daily_30min_summaries
       WHERE (ble_max_unique > 100 OR ble_max_unique < 0 OR classic_max > 50 OR classic_max < 0)
     `;
@@ -2364,7 +2365,7 @@ export class Database {
       for (const r of d30Rows.results) {
         const ts = r.start_timestamp || 0;
         outliers.push({
-          id: r.id,
+          id: String(ts),
           table: "daily_30min_summaries",
           station_id: r.station_id,
           timestamp: ts,
@@ -2416,9 +2417,9 @@ export class Database {
       }
     }
 
-    // 4. Latency Measurements
+    // 4. Latency Measurements (WITHOUT ROWID PK: station_id, timestamp, ssid)
     let mQuery = `
-      SELECT id, station_id, timestamp, ssid, assoc_ms, dhcp_ms, gateway_ms, cloudflare_ms, google_ms
+      SELECT station_id, timestamp, ssid, assoc_ms, dhcp_ms, gateway_ms, cloudflare_ms, google_ms
       FROM measurements
       WHERE (
         gateway_ms > 10000
@@ -2443,7 +2444,7 @@ export class Database {
     if (mRows.results) {
       for (const r of mRows.results) {
         outliers.push({
-          id: r.id,
+          id: String(r.ssid),
           table: "measurements",
           station_id: r.station_id,
           timestamp: r.timestamp,
@@ -2485,10 +2486,10 @@ export class Database {
       }
     }
 
-    // 6. BLE Environmental Sensor Readings
+    // 6. BLE Environmental Sensor Readings (WITHOUT ROWID PK: station_id, timestamp, mac)
     try {
       let sQuery = `
-        SELECT id, station_id, timestamp, mac, temp_c, humidity, battery
+        SELECT station_id, timestamp, mac, temp_c, humidity, battery
         FROM station_ble_sensor_readings
         WHERE (
           temp_c < -40 OR temp_c > 85
@@ -2502,7 +2503,7 @@ export class Database {
       const sRows = await this.db.prepare(sQuery).bind(...sParams).all<any>();
       for (const r of (sRows.results || [])) {
         outliers.push({
-          id: r.id,
+          id: String(r.mac),
           table: "station_ble_sensor_readings",
           station_id: r.station_id,
           timestamp: r.timestamp,
@@ -2544,7 +2545,7 @@ export class Database {
     return outliers;
   }
 
-  async deleteOutlierItems(items: Array<{ table: string; id: number; station_id?: string; timestamp?: number }>): Promise<number> {
+  async deleteOutlierItems(items: Array<{ table: string; id: number | string; station_id?: string; timestamp?: number }>): Promise<number> {
     if (!items || items.length === 0) return 0;
     const allowedTables = new Set([
       "station_bluetooth_summary",
@@ -2565,9 +2566,20 @@ export class Database {
       if (item.table === "station_battery_history" || item.table === "station_channel_scans" || item.table === "station_802154_scans") {
         primaryIndices.push(stmts.length);
         stmts.push(this.db.prepare(`DELETE FROM ${item.table} WHERE rowid = ?`).bind(item.id));
-      } else {
+      } else if (item.table === "station_bluetooth_summary" && item.station_id && item.timestamp != null) {
         primaryIndices.push(stmts.length);
-        stmts.push(this.db.prepare(`DELETE FROM ${item.table} WHERE id = ?`).bind(item.id));
+        stmts.push(this.db.prepare("DELETE FROM station_bluetooth_summary WHERE station_id = ? AND timestamp = ?").bind(item.station_id, item.timestamp));
+      } else if (item.table === "daily_30min_summaries" && item.station_id && item.timestamp != null) {
+        primaryIndices.push(stmts.length);
+        stmts.push(this.db.prepare("DELETE FROM daily_30min_summaries WHERE station_id = ? AND start_timestamp = ?").bind(item.station_id, item.timestamp));
+      } else if (item.table === "measurements" && item.station_id && item.timestamp != null && typeof item.id === "string") {
+        primaryIndices.push(stmts.length);
+        stmts.push(this.db.prepare("DELETE FROM measurements WHERE station_id = ? AND timestamp = ? AND ssid = ?").bind(item.station_id, item.timestamp, item.id));
+      } else if (item.table === "station_ble_sensor_readings" && item.station_id && item.timestamp != null && typeof item.id === "string") {
+        primaryIndices.push(stmts.length);
+        stmts.push(this.db.prepare("DELETE FROM station_ble_sensor_readings WHERE station_id = ? AND timestamp = ? AND mac = ?").bind(item.station_id, item.timestamp, item.id));
+      } else {
+        continue;
       }
       if (item.station_id) {
         affectedStations.add(item.station_id);
@@ -2630,10 +2642,10 @@ export class Database {
         ORDER BY timestamp DESC
       `).all<BleSensorReadingRecord>().catch(() => ({ results: [] as BleSensorReadingRecord[] })),
       this.db.prepare(`
-        SELECT station_id, channel_max_airtime
-        FROM daily_30min_summaries
-        WHERE start_timestamp >= ?
-      `).bind(now - 3600 * 2).all<{ station_id: string; channel_max_airtime: string | null }>().catch(() => ({ results: [] })),
+        SELECT station_id, channels_json
+        FROM station_channel_scans
+        WHERE timestamp >= ?
+      `).bind(now - 3600 * 2).all<{ station_id: string; channels_json: string | null }>().catch(() => ({ results: [] })),
       this.db.prepare(`
         SELECT station_id, total_packets
         FROM station_latest_802154
@@ -2656,21 +2668,20 @@ export class Database {
 
     const airBySt = new Map<string, { peak2g: number | null; peak5g: number | null }>();
     for (const row of (chRes.results || [])) {
-      if (!row.channel_max_airtime) continue;
-      try {
-        const arr = JSON.parse(row.channel_max_airtime);
-        if (!Array.isArray(arr) || arr.length === 0) continue;
-        const cur = airBySt.get(row.station_id) || { peak2g: null, peak5g: null };
-        for (let i = 0; i < Math.min(13, arr.length); i++) {
-          const v = Number(arr[i]);
-          if (Number.isFinite(v) && (cur.peak2g === null || v > cur.peak2g)) cur.peak2g = v;
+      if (!row.channels_json) continue;
+      const expanded = this.expandChannelScanRow(row.station_id, 0, null, row.channels_json);
+      if (expanded.length === 0) continue;
+      const cur = airBySt.get(row.station_id) || { peak2g: null, peak5g: null };
+      for (const ch of expanded) {
+        const v = Number(ch.airtime_pct);
+        if (!Number.isFinite(v)) continue;
+        if (ch.channel <= 14) {
+          if (cur.peak2g === null || v > cur.peak2g) cur.peak2g = v;
+        } else {
+          if (cur.peak5g === null || v > cur.peak5g) cur.peak5g = v;
         }
-        for (let i = 13; i < arr.length; i++) {
-          const v = Number(arr[i]);
-          if (Number.isFinite(v) && (cur.peak5g === null || v > cur.peak5g)) cur.peak5g = v;
-        }
-        airBySt.set(row.station_id, cur);
-      } catch {}
+      }
+      airBySt.set(row.station_id, cur);
     }
 
     const z154BySt = new Map<string, number>();
