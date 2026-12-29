@@ -12,10 +12,10 @@
 namespace {
 
 struct ChannelWorkState {
-    volatile uint32_t mgmt_frames;
-    volatile uint32_t data_frames;
-    volatile uint32_t ctrl_frames;
-    volatile uint32_t rssi_bins[4];
+    uint32_t mgmt_frames;
+    uint32_t data_frames;
+    uint32_t ctrl_frames;
+    uint32_t rssi_bins[4];
     uint64_t total_airtime_us;
     uint8_t seen_macs[128][6];
     uint16_t unique_mac_count;

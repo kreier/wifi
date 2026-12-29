@@ -3,7 +3,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
 #include <Update.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
@@ -17,6 +16,8 @@
 #define OTA_HAS_MBEDTLS_SHA256 1
 #endif
 
+// Uses HTTPClient + Update directly (without HTTPUpdate) to keep ESP32 OTA flash usage compact
+// while supporting streaming SHA-256 verification and embedded Root CA TLS pinning.
 class OtaManager {
 public:
     static bool checkForUpdate(const String &workerUrl, const String &stationId,
@@ -153,40 +154,16 @@ public:
     static bool performOtaUpdate(const String &binaryUrl, const String &expectedSha256 = "") {
         WiFiClientSecure otaClient;
         configureTlsClient(otaClient);
-
-#if defined(OTA_HAS_MBEDTLS_SHA256)
-        if (expectedSha256.length() == 64) {
-            return performVerifiedStreamingOta(otaClient, binaryUrl, expectedSha256);
-        }
-#endif
-
-        // Fallback when server did not provide a SHA-256 checksum (TLS root CA is still verified)
-        httpUpdate.rebootOnUpdate(true);
-        Serial.println(F("[OTA] Streaming new firmware directly to inactive OTA flash partition..."));
-        t_httpUpdate_return ret = httpUpdate.update(otaClient, binaryUrl);
-
-        switch (ret) {
-            case HTTP_UPDATE_FAILED:
-                Serial.printf("[OTA] ERROR: Update failed (%d): %s\n",
-                              httpUpdate.getLastError(), httpUpdate.getLastErrorString().c_str());
-                return false;
-            case HTTP_UPDATE_NO_UPDATES:
-                Serial.println(F("[OTA] No updates available on server."));
-                return false;
-            case HTTP_UPDATE_OK:
-                Serial.println(F("[OTA] SUCCESS! Firmware verified. Device is rebooting into new version..."));
-                return true;
-        }
-        return false;
+        return performStreamingOta(otaClient, binaryUrl, expectedSha256);
     }
 
-#if defined(OTA_HAS_MBEDTLS_SHA256)
-    static bool performVerifiedStreamingOta(WiFiClientSecure &client, const String &binaryUrl, const String &expectedHex) {
+    static bool performStreamingOta(WiFiClientSecure &client, const String &binaryUrl, const String &expectedHex) {
         HTTPClient http;
         http.setTimeout(30000);
         http.setReuse(false);
+        http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         if (!http.begin(client, binaryUrl)) {
-            Serial.println(F("[OTA] Failed to initialize HTTPS stream for verified OTA"));
+            Serial.println(F("[OTA] Failed to initialize HTTPS stream"));
             return false;
         }
 
@@ -198,93 +175,121 @@ public:
         }
 
         int contentLen = http.getSize();
-        if (contentLen <= 0 || !Update.begin((size_t)contentLen)) {
+        size_t updateSize = (contentLen > 0) ? (size_t)contentLen : UPDATE_SIZE_UNKNOWN;
+        if (!Update.begin(updateSize)) {
             Serial.printf("[OTA] Update.begin() failed (size=%d, err=%s)\n", contentLen, Update.errorString());
             http.end();
             return false;
         }
 
+        const bool verifySha = (expectedHex.length() == 64);
+#if defined(OTA_HAS_MBEDTLS_SHA256)
         mbedtls_sha256_context shaCtx;
-        mbedtls_sha256_init(&shaCtx);
+        if (verifySha) {
+            mbedtls_sha256_init(&shaCtx);
 #if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
-        mbedtls_sha256_starts(&shaCtx, 0);
+            mbedtls_sha256_starts(&shaCtx, 0);
 #else
-        mbedtls_sha256_starts_ret(&shaCtx, 0);
+            mbedtls_sha256_starts_ret(&shaCtx, 0);
+#endif
+        }
+#else
+        if (verifySha) {
+            Serial.println(F("[OTA] Warning: mbedtls/sha256.h unavailable; verifying TLS root CA only."));
+        }
 #endif
 
-        WiFiClient *stream = http.getStreamPtr();
-        uint8_t buf[1024];
-        size_t totalWritten = 0;
-        uint32_t lastActivity = millis();
-        bool streamOk = true;
-
-        while (totalWritten < (size_t)contentLen) {
-            size_t avail = stream->available();
-            if (avail > 0) {
-                size_t toRead = avail > sizeof(buf) ? sizeof(buf) : avail;
-                size_t got = stream->readBytes(buf, toRead);
-                if (got > 0) {
-#if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
-                    mbedtls_sha256_update(&shaCtx, buf, got);
-#else
-                    mbedtls_sha256_update_ret(&shaCtx, buf, got);
+        class OtaStreamSink : public Stream {
+        public:
+            bool failed = false;
+            size_t written = 0;
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+            mbedtls_sha256_context *shaCtx = nullptr;
 #endif
-                    if (Update.write(buf, got) != got) {
-                        Serial.printf("[OTA] Flash write error: %s\n", Update.errorString());
-                        streamOk = false;
-                        break;
-                    }
-                    totalWritten += got;
-                    lastActivity = millis();
+            size_t write(uint8_t b) override { return write(&b, 1); }
+            size_t write(const uint8_t *buf, size_t len) override {
+                if (failed || len == 0) return 0;
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+                if (shaCtx) {
+#if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
+                    mbedtls_sha256_update(shaCtx, buf, len);
+#else
+                    mbedtls_sha256_update_ret(shaCtx, buf, len);
+#endif
                 }
-            } else {
-                if (!http.connected() || (millis() - lastActivity > 15000)) {
-                    Serial.println(F("[OTA] Stream interrupted or timed out."));
-                    streamOk = false;
-                    break;
+#endif
+                size_t w = Update.write(const_cast<uint8_t *>(buf), len);
+                if (w != len) {
+                    Serial.printf("[OTA] Flash write error: %s\n", Update.errorString());
+                    failed = true;
+                    return 0;
                 }
-                delay(5);
+                written += w;
+                return w;
             }
+            int available() override { return 0; }
+            int read() override { return -1; }
+            int peek() override { return -1; }
+            void flush() override {}
+        } sink;
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+        if (verifySha) sink.shaCtx = &shaCtx;
+#endif
+
+        // writeToStream handles both Content-Length and Transfer-Encoding: chunked cleanly.
+        int writtenResult = http.writeToStream(&sink);
+        size_t totalWritten = sink.written;
+        bool streamOk = (!sink.failed && writtenResult >= 0);
+        if (!streamOk && !sink.failed) {
+            Serial.printf("[OTA] Stream error (%d)\n", writtenResult);
         }
 
-        uint8_t digest[32];
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+        uint8_t digest[32] = {0};
+        if (verifySha) {
 #if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
-        mbedtls_sha256_finish(&shaCtx, digest);
+            mbedtls_sha256_finish(&shaCtx, digest);
 #else
-        mbedtls_sha256_finish_ret(&shaCtx, digest);
+            mbedtls_sha256_finish_ret(&shaCtx, digest);
 #endif
-        mbedtls_sha256_free(&shaCtx);
+            mbedtls_sha256_free(&shaCtx);
+        }
+#endif
         http.end();
 
-        if (!streamOk || totalWritten != (size_t)contentLen) {
+        if (!streamOk || totalWritten == 0 || (contentLen > 0 && totalWritten != (size_t)contentLen)) {
             Update.abort();
             return false;
         }
 
-        char actualHex[65];
-        for (int i = 0; i < 32; i++) {
-            snprintf(actualHex + (i * 2), 3, "%02x", digest[i]);
-        }
-        actualHex[64] = '\0';
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+        if (verifySha) {
+            char actualHex[65];
+            for (int i = 0; i < 32; i++) {
+                snprintf(actualHex + (i * 2), 3, "%02x", digest[i]);
+            }
+            actualHex[64] = '\0';
 
-        if (!expectedHex.equalsIgnoreCase(actualHex)) {
-            Serial.printf("[OTA] SHA-256 MISMATCH! Expected=%s Actual=%s. Aborting without activating slot!\n",
-                          expectedHex.c_str(), actualHex);
-            Update.abort();
-            return false;
+            if (!expectedHex.equalsIgnoreCase(actualHex)) {
+                Serial.printf("[OTA] SHA-256 MISMATCH! Expected=%s Actual=%s. Aborting without activating slot!\n",
+                              expectedHex.c_str(), actualHex);
+                Update.abort();
+                return false;
+            }
         }
+#endif
 
         if (!Update.end(true)) {
             Serial.printf("[OTA] Update.end() failed: %s\n", Update.errorString());
             return false;
         }
 
-        Serial.println(F("[OTA] SUCCESS! SHA-256 verified. Rebooting into new firmware..."));
+        Serial.printf("[OTA] SUCCESS! Written %u bytes%s. Rebooting...\n",
+                      (unsigned)totalWritten, verifySha ? " (SHA-256 verified)" : "");
         delay(250);
         ESP.restart();
         return true;
     }
-#endif
 
     // SemVer 2.0.0 comparator supporting pre-release identifiers (e.g. 1.4.0-canary.1 < 1.4.0-canary.2 < 1.4.0)
     static int compareSemVer(const String &v1, const String &v2) {

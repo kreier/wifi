@@ -412,7 +412,7 @@ private:
         _led.setActiveLow(config.hw.led_active_low);
 
         // Power Management
-        uint8_t pwrMode = _server.hasArg("pwr_mode") ? (uint8_t)_server.arg("pwr_mode").toInt() : POWER_AUTO;
+        uint8_t pwrMode = _server.hasArg("pwr_mode") ? (uint8_t)_server.arg("pwr_mode").toInt() : (uint8_t)POWER_AUTO;
         if (pwrMode > POWER_ALWAYS_ON_2M) pwrMode = POWER_AUTO;
         config.power_mode = pwrMode;
         config.powerbank_keepalive = _server.hasArg("pb_alive");

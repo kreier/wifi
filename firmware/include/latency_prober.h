@@ -117,22 +117,22 @@ public:
             return result;
         }
 
-        Serial.printf("[Prober] Connected to '%s' (IP: %s, GW: %s, RSSI: %d dBm, assoc: %d ms, dhcp: %d ms)\n",
+        Serial.printf("[Prober] Connected to '%s' (IP: %s, GW: %s, RSSI: %d dBm, assoc: %ld ms, dhcp: %ld ms)\n",
                       netConfig.ssid, WiFi.localIP().toString().c_str(),
                       WiFi.gatewayIP().toString().c_str(),
-                      (int)result.rssi, result.assoc_ms, result.dhcp_ms);
+                      (int)result.rssi, (long)result.assoc_ms, (long)result.dhcp_ms);
 
         result.status = "connected";
 
         // 4. Local Gateway RTT
         result.gateway_ms = measureGatewayLatency(WiFi.gatewayIP(), 600);
-        Serial.printf("[Prober]   gateway RTT : %d ms\n", result.gateway_ms);
+        Serial.printf("[Prober]   gateway RTT : %ld ms\n", (long)result.gateway_ms);
 
         // 5. Dual-Stack DNS Resolution (IPv4 A vs validated IPv6 AAAA)
         result.dns_ipv4_ms = measureDnsAQuery("connectivitycheck.gstatic.com");
         result.dns_ipv6_ms = measureDnsAaaaLatency("google.com", 3500);
-        Serial.printf("[Prober]   dns ipv4    : %d ms\n", result.dns_ipv4_ms);
-        Serial.printf("[Prober]   dns ipv6    : %d ms\n", result.dns_ipv6_ms);
+        Serial.printf("[Prober]   dns ipv4    : %ld ms\n", (long)result.dns_ipv4_ms);
+        Serial.printf("[Prober]   dns ipv6    : %ld ms\n", (long)result.dns_ipv6_ms);
 
         // 6. HTTP latency probes (including Apple captive check)
         for (size_t i = 0; i < NUM_PROBE_TARGETS; i++) {
@@ -145,7 +145,7 @@ public:
             else if (strcmp(tgt.name, "facebook") == 0) result.facebook_ms = lat;
             else if (strcmp(tgt.name, "netflix") == 0) result.netflix_ms = lat;
             else if (strcmp(tgt.name, "apple") == 0) result.apple_ms = lat;
-            Serial.printf("[Prober]   %-11s : %d ms\n", tgt.name, lat);
+            Serial.printf("[Prober]   %-11s : %ld ms\n", tgt.name, (long)lat);
             delay(50);
         }
 
