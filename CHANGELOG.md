@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - In `Auto Floor` mode, each field (2.4 GHz airtime, 5 GHz airtime, 24h BLE, and each historical band/BLE matrix) maps its lowest observed value to the bottom color stop and its peak to the top color stop, while missing/no-data cells remain neutral gray. Legends update dynamically to show the exact floor and peak values, and hover tooltips continue to report true unshifted measurements.
 - **Safari 5 GHz Channel Label Wrap Fix (`worker/src/frontend.ts`)**:
   - Widened `.heatmap-row-label` from `44px` to `54px` and added `white-space: nowrap; flex-shrink: 0;` (plus explicit `minWidth: "78px"` on historical heatmap labels). Under `box-sizing: border-box`, `44px` minus `6px` right padding left only `38px`, causing 3-digit 5 GHz labels (e.g., `Ch 149`, `Ch 153`, `Ch 157`, `Ch 161`, `Ch 165`) to wrap and double row height in Safari.
+- **Environmental BLE Sensor Selection & Comparison (`worker/src/frontend.ts`)**:
+  - Made sensor cards clickable with color-coded selection rings and dots synced to the chart line colors (`event.stopPropagation()` preserved on the ✏️ rename button).
+  - Added a **`Single` | `Compare`** mode switch in `#bleSensorsSection`, with a **`Temp (°C)` | `Humidity (%)` | `Battery (%)`** metric selector and **`All` / `Clear`** quick actions in Compare mode.
+  - Replaced the category X-axis with an equidistant linear timestamp scale (`min: cutoffSec`, `max: nowSec`) and explicit gap markers (`> 90 min` without interpolation) so asynchronous sensor broadcasts align accurately over time.
+  - Persisted view mode, selected metric, and per-station sensor selection in `localStorage` (`wifi_ble_sensor_mode`, `wifi_ble_sensor_metric`, `wifi_ble_sensor_selected_<stationId>`).
 - **Firmware unchanged**: Remains at `v1.3.3`.
 
 ---

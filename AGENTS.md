@@ -274,4 +274,14 @@ To avoid style collisions between the two distinct heatmap components:
 ### D1 Database Storage Estimation (No `dbstat` Support)
 - Cloudflare D1 blocks direct SQLite `dbstat` virtual table queries and `PRAGMA page_count` via API (throws `SQLITE_AUTH` or `no such table`).
 - Sizing is computed via parallel `db.batch()` counting across all 13 tables (~1.4 ms), multiplied by schema structural byte estimates (row byte averages plus B-tree index overhead), producing exact live percentages and formatted KB/MB totals.
+
+### Heatmap Auto-Floor Offset & Safari Label Wrapping
+- Both the 24-Hour Spectrum & BLE Heatmap and the 7d/14d/28d Historical Heatmaps share a synced `0-Base` / `Auto Floor` toggle (`localStorage: wifi_heatmap_floor_offset`). In `Auto Floor` mode, each field (2.4 GHz airtime, 5 GHz airtime, 24h BLE, and each historical band/BLE matrix) maps its lowest observed value to palette index `0` and its peak to the top stop, while missing data remains neutral gray (`rgba(100, 116, 139, 0.15)` / `0.12`). Hover tooltips always display exact unshifted values.
+- `.heatmap-row-label` uses `width: 54px; min-width: 54px; flex-shrink: 0; white-space: nowrap;` (and weekly labels set `minWidth: "78px"`) so 3-digit 5 GHz channel labels (`Ch 149`–`Ch 165`) never wrap in Safari under global `box-sizing: border-box`.
+
+### Environmental BLE Sensor Selection & Comparison
+- The `#bleSensorsSection` renders clickable cards with color-coded selection indicators matching `BLE_SENSOR_COLORS` (rename button uses `event.stopPropagation()`).
+- Mode controls: **`Single`** (dual-axis Temperature °C + Humidity % for one selected sensor) and **`Compare`** (multi-sensor overlay on a shared Y-axis for `temp_c`, `humidity`, or `battery`, with `All` / `Clear` actions).
+- Uses an equidistant linear timestamp X-axis (`min: cutoffSec`, `max: nowSec`) with `spanGaps: false` and explicit `null` gap markers when consecutive readings exceed 90 minutes.
+- State persists in `localStorage` via `wifi_ble_sensor_mode`, `wifi_ble_sensor_metric`, and `wifi_ble_sensor_selected_<stationId>`.
 ```

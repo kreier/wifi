@@ -1592,11 +1592,25 @@ export function renderDashboardHtml(): string {
               <button id="btnSensTf168" class="timeframe-btn" onclick="setSensorTimeframe(168)">7d</button>
             </div>
           </div>
-          <span style="font-size: 0.8rem; color: var(--text-muted);">Temperature, humidity &amp; battery telemetry from Xiaomi MiBeacon (0xFE95), Qingping, PVVX/ATC &amp; BTHome</span>
+          <span style="font-size: 0.8rem; color: var(--text-muted);">Temperature, humidity &amp; battery telemetry from Xiaomi MiBeacon (0xFE95), Qingping, PVVX/ATC &amp; BTHome &bull; Click cards to select or compare</span>
+        </div>
+        <div id="bleSensorsCompareControls" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <div style="display: inline-flex; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" title="Switch between single-sensor dual-axis view and multi-sensor comparison">
+            <button id="btnSensModeSingle" class="timeframe-btn active" onclick="setSensorViewMode('single')">Single</button>
+            <button id="btnSensModeCompare" class="timeframe-btn" onclick="setSensorViewMode('compare')">Compare</button>
+          </div>
+          <div id="bleSensorsMetricSwitch" style="display: none; border: 1px solid var(--card-border); border-radius: 0.375rem; overflow: hidden; background: var(--input-bg);" title="Select metric to compare across sensors">
+            <button id="btnSensMetricTemp" class="timeframe-btn active" onclick="setSensorCompareMetric('temp_c')">Temp (°C)</button>
+            <button id="btnSensMetricHum" class="timeframe-btn" onclick="setSensorCompareMetric('humidity')">Humidity (%)</button>
+            <button id="btnSensMetricBatt" class="timeframe-btn" onclick="setSensorCompareMetric('battery')">Battery (%)</button>
+          </div>
+          <button id="btnSensSelectAll" type="button" class="admin-btn secondary" style="display: none; padding: 0.22rem 0.55rem; font-size: 0.72rem;" onclick="selectAllBleSensors(true)">All</button>
+          <button id="btnSensSelectNone" type="button" class="admin-btn secondary" style="display: none; padding: 0.22rem 0.55rem; font-size: 0.72rem;" onclick="selectAllBleSensors(false)">Clear</button>
         </div>
       </div>
       <div id="bleSensorsCards" class="grid-cards" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.85rem;"></div>
-      <div class="main-chart-wrap" style="height: 220px;">
+      <div id="bleSensorChartStatus" style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: -0.45rem;"></div>
+      <div class="main-chart-wrap" style="height: 240px;">
         <canvas id="bleSensorChart"></canvas>
       </div>
     </div>
@@ -8720,6 +8734,123 @@ export function renderDashboardHtml(): string {
     let selectedSensorTimeframe = 24;
     let bleSensorChartInstance = null;
     let z154ChartInstance = null;
+    let bleSensorViewMode = localStorage.getItem("wifi_ble_sensor_mode") === "compare" ? "compare" : "single";
+    let bleSensorCompareMetric = localStorage.getItem("wifi_ble_sensor_metric") || "temp_c";
+    if (!["temp_c", "humidity", "battery"].includes(bleSensorCompareMetric)) bleSensorCompareMetric = "temp_c";
+    const BLE_SENSOR_COLORS = [
+      "#f97316", "#38bdf8", "#10b981", "#a855f7", "#eab308",
+      "#ec4899", "#14b8a6", "#f43f5e", "#818cf8", "#84cc16"
+    ];
+    let selectedBleSensorMacs = [];
+    let selectedBleSensorStation = "";
+
+    function getBleSensorStorageKey() {
+      return "wifi_ble_sensor_selected_" + (currentStationId || "default");
+    }
+
+    function loadBleSensorSelection(availableMacs) {
+      if (selectedBleSensorStation !== (currentStationId || "")) {
+        selectedBleSensorStation = currentStationId || "";
+        selectedBleSensorMacs = [];
+        try {
+          const saved = JSON.parse(localStorage.getItem(getBleSensorStorageKey()) || "[]");
+          if (Array.isArray(saved)) {
+            selectedBleSensorMacs = saved.map(function(m) { return String(m).toUpperCase(); });
+          }
+        } catch (e) {}
+      }
+      const availUpper = availableMacs.map(function(m) { return String(m).toUpperCase(); });
+      selectedBleSensorMacs = selectedBleSensorMacs.filter(function(m) { return availUpper.includes(m); });
+      if (selectedBleSensorMacs.length === 0 && availUpper.length > 0) {
+        selectedBleSensorMacs = (bleSensorViewMode === "compare") ? availUpper.slice() : [availUpper[0]];
+      } else if (bleSensorViewMode === "single" && selectedBleSensorMacs.length > 1) {
+        selectedBleSensorMacs = [selectedBleSensorMacs[0]];
+      }
+    }
+
+    function saveBleSensorSelection() {
+      try {
+        localStorage.setItem(getBleSensorStorageKey(), JSON.stringify(selectedBleSensorMacs));
+      } catch (e) {}
+    }
+
+    function setSensorViewMode(mode) {
+      bleSensorViewMode = (mode === "compare") ? "compare" : "single";
+      localStorage.setItem("wifi_ble_sensor_mode", bleSensorViewMode);
+      if (currentStationData) {
+        const latest = Array.isArray(currentStationData.latest_ble_sensors) ? currentStationData.latest_ble_sensors : [];
+        const macs = latest.map(function(s) { return String(s.mac || "").toUpperCase(); }).filter(Boolean);
+        if (bleSensorViewMode === "single" && selectedBleSensorMacs.length > 1) {
+          selectedBleSensorMacs = [selectedBleSensorMacs[0]];
+        } else if (bleSensorViewMode === "compare" && selectedBleSensorMacs.length <= 1 && macs.length > 1) {
+          selectedBleSensorMacs = macs.slice();
+        }
+        saveBleSensorSelection();
+        renderBleSensorsSection(currentStationData);
+      }
+    }
+
+    function setSensorCompareMetric(metric) {
+      bleSensorCompareMetric = ["temp_c", "humidity", "battery"].includes(metric) ? metric : "temp_c";
+      localStorage.setItem("wifi_ble_sensor_metric", bleSensorCompareMetric);
+      if (currentStationData) renderBleSensorsSection(currentStationData);
+    }
+
+    function selectAllBleSensors(selectAll) {
+      if (!currentStationData) return;
+      const latest = Array.isArray(currentStationData.latest_ble_sensors) ? currentStationData.latest_ble_sensors : [];
+      const macs = latest.map(function(s) { return String(s.mac || "").toUpperCase(); }).filter(Boolean);
+      if (selectAll) {
+        selectedBleSensorMacs = macs.slice();
+      } else {
+        selectedBleSensorMacs = [];
+      }
+      saveBleSensorSelection();
+      renderBleSensorsSection(currentStationData);
+    }
+
+    function onBleSensorCardClick(elOrMac) {
+      const mac = (elOrMac && typeof elOrMac === "object" && elOrMac.getAttribute)
+        ? elOrMac.getAttribute("data-mac")
+        : elOrMac;
+      const upper = String(mac || "").toUpperCase();
+      if (!upper) return;
+      if (bleSensorViewMode === "single") {
+        selectedBleSensorMacs = [upper];
+      } else {
+        const idx = selectedBleSensorMacs.indexOf(upper);
+        if (idx >= 0) {
+          selectedBleSensorMacs.splice(idx, 1);
+        } else {
+          selectedBleSensorMacs.push(upper);
+        }
+      }
+      saveBleSensorSelection();
+      if (currentStationData) renderBleSensorsSection(currentStationData);
+    }
+
+    function syncBleSensorControls(sensorCount) {
+      const btnSingle = document.getElementById("btnSensModeSingle");
+      const btnCompare = document.getElementById("btnSensModeCompare");
+      const metricSwitch = document.getElementById("bleSensorsMetricSwitch");
+      const btnAll = document.getElementById("btnSensSelectAll");
+      const btnNone = document.getElementById("btnSensSelectNone");
+      if (btnSingle) btnSingle.classList.toggle("active", bleSensorViewMode === "single");
+      if (btnCompare) btnCompare.classList.toggle("active", bleSensorViewMode === "compare");
+      const isCmp = bleSensorViewMode === "compare";
+      if (metricSwitch) metricSwitch.style.display = isCmp ? "inline-flex" : "none";
+      if (btnAll) btnAll.style.display = (isCmp && sensorCount > 1) ? "inline-block" : "none";
+      if (btnNone) btnNone.style.display = (isCmp && sensorCount > 1) ? "inline-block" : "none";
+      const mMap = {
+        temp_c: "btnSensMetricTemp",
+        humidity: "btnSensMetricHum",
+        battery: "btnSensMetricBatt"
+      };
+      Object.keys(mMap).forEach(function(k) {
+        const el = document.getElementById(mMap[k]);
+        if (el) el.classList.toggle("active", bleSensorCompareMetric === k);
+      });
+    }
 
     function setSensorTimeframe(hours) {
       selectedSensorTimeframe = hours;
@@ -8837,8 +8968,21 @@ export function renderDashboardHtml(): string {
       sec.style.display = "flex";
       if (badgeEl) badgeEl.innerText = latest.length + (latest.length === 1 ? " Sensor" : " Sensors");
 
+      const availableMacs = latest.map(function(s) { return String(s.mac || "").toUpperCase(); }).filter(Boolean);
+      if (availableMacs.length === 0 && rawHist.length > 0) {
+        rawHist.forEach(function(r) {
+          const m = String(r.mac || "").toUpperCase();
+          if (m && !availableMacs.includes(m)) availableMacs.push(m);
+        });
+      }
+      loadBleSensorSelection(availableMacs);
+      syncBleSensorControls(availableMacs.length);
+
       let cardsHtml = "";
-      latest.forEach(function(s) {
+      latest.forEach(function(s, idx) {
+        const macUpper = String(s.mac || "").toUpperCase();
+        const isSelected = selectedBleSensorMacs.includes(macUpper);
+        const sensorColor = BLE_SENSOR_COLORS[idx % BLE_SENSOR_COLORS.length];
         const title = s.name ? escapeHtml(s.name) : escapeHtml(s.mac);
         const editVal = escapeHtml(s.custom_name || s.name || "");
         const tempStr = (typeof s.temp_c === "number") ? s.temp_c.toFixed(1) + "°C" : "—";
@@ -8847,12 +8991,19 @@ export function renderDashboardHtml(): string {
         const verPill = (s.ble_ver === "BLE 5.x")
           ? '<span class="pill" style="background:rgba(129,140,248,0.18);color:#818cf8;font-size:0.68rem;padding:1px 6px;">BLE 5.x</span>'
           : '<span class="pill" style="background:rgba(244,114,182,0.16);color:#f472b6;font-size:0.68rem;padding:1px 6px;">BLE 4.x</span>';
-        cardsHtml += '<div class="metric-box" style="padding:0.85rem; text-align:left;">' +
+        const borderStyle = isSelected
+          ? ("border: 2px solid " + sensorColor + "; box-shadow: 0 0 0 1px " + sensorColor + "33; opacity: 1;")
+          : "border: 1px solid var(--card-border); opacity: 0.72;";
+        const selIndicator = isSelected
+          ? ('<span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:' + sensorColor + '; flex-shrink:0;" title="Shown on chart"></span>')
+          : '<span style="display:inline-block; width:9px; height:9px; border-radius:50%; border:1.5px solid var(--text-muted); flex-shrink:0;" title="Click card to show on chart"></span>';
+        cardsHtml += '<div class="metric-box" style="padding:0.85rem; text-align:left; cursor:pointer; transition:border-color 0.15s ease, opacity 0.15s ease; ' + borderStyle + '" data-mac="' + escapeHtml(macUpper) + '" onclick="onBleSensorCardClick(this)" title="' + (bleSensorViewMode === "compare" ? "Click to toggle sensor in comparison chart" : "Click to display this sensor on chart") + '">' +
           '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.4rem;">' +
             '<div style="min-width:0;">' +
               '<div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap;">' +
+                selIndicator +
                 '<strong style="font-size:0.95rem;">' + title + '</strong>' +
-                '<button type="button" class="admin-btn secondary" style="padding:0.1rem 0.35rem; font-size:0.7rem; border-radius:0.3rem;" data-mac="' + escapeHtml(s.mac) + '" data-name="' + editVal + '" onclick="onEditBleSensorBtnClick(this)" title="Edit sensor name">✏️</button>' +
+                '<button type="button" class="admin-btn secondary" style="padding:0.1rem 0.35rem; font-size:0.7rem; border-radius:0.3rem;" data-mac="' + escapeHtml(s.mac) + '" data-name="' + editVal + '" onclick="event.stopPropagation(); onEditBleSensorBtnClick(this)" title="Edit sensor name">✏️</button>' +
               '</div>' +
               '<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">' + escapeHtml(s.mac) + '</div>' +
             '</div>' +
@@ -8872,8 +9023,27 @@ export function renderDashboardHtml(): string {
       renderBleSensorChart(rawHist, latest);
     }
 
+    function buildBleSensorPoints(series, field) {
+      const pts = [];
+      const maxGapSec = 90 * 60;
+      let prevTs = null;
+      for (let i = 0; i < series.length; i++) {
+        const r = series[i];
+        const ts = r.timestamp;
+        const val = r[field];
+        if (typeof val !== "number" || isNaN(val)) continue;
+        if (prevTs !== null && (ts - prevTs) > maxGapSec) {
+          pts.push({ x: prevTs + 1, y: null });
+        }
+        pts.push({ x: ts, y: val });
+        prevTs = ts;
+      }
+      return pts;
+    }
+
     function renderBleSensorChart(rawHist, latest) {
       const canvas = document.getElementById("bleSensorChart");
+      const statusEl = document.getElementById("bleSensorChartStatus");
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -8885,66 +9055,161 @@ export function renderDashboardHtml(): string {
 
       const nowSec = Math.floor(Date.now() / 1000);
       const cutoffSec = nowSec - (selectedSensorTimeframe * 3600);
-      const hist = (rawHist || []).filter(function(r) { return r.timestamp >= cutoffSec; });
-      if (hist.length === 0) return;
+      const hist = (rawHist || []).filter(function(r) { return r.timestamp >= cutoffSec; })
+        .sort(function(a, b) { return a.timestamp - b.timestamp; });
 
-      // Chart primary sensor (first in latest, or most frequent MAC)
-      const primaryMac = (latest && latest[0] && latest[0].mac) ? latest[0].mac : hist[0].mac;
-      const series = hist.filter(function(r) { return r.mac === primaryMac; });
-      const labels = series.map(function(r) {
-        const d = new Date(r.timestamp * 1000);
-        return selectedSensorTimeframe > 24
-          ? (d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
-          : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const nameMap = {};
+      const colorMap = {};
+      (latest || []).forEach(function(s, idx) {
+        const m = String(s.mac || "").toUpperCase();
+        nameMap[m] = s.name || s.mac;
+        colorMap[m] = BLE_SENSOR_COLORS[idx % BLE_SENSOR_COLORS.length];
       });
+
+      const activeMacs = selectedBleSensorMacs.slice();
+      if (activeMacs.length === 0) {
+        if (statusEl) statusEl.innerText = "Click a sensor card above to display its history on the chart.";
+        return;
+      }
+      if (hist.length === 0) {
+        if (statusEl) statusEl.innerText = "No sensor history recorded in the selected " + selectedSensorTimeframe + "h window.";
+        return;
+      }
 
       const isDark = document.documentElement.getAttribute("data-theme") !== "light";
       const gridColor = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.06)";
       const textColor = isDark ? "#94a3b8" : "#64748b";
-
-      bleSensorChartInstance = new Chart(ctx, {
-        type: "line",
-        data: {
-          labels: labels,
-          datasets: [
-            {
-              label: "Temperature (°C)",
-              data: series.map(function(r) { return r.temp_c; }),
-              borderColor: "#f97316",
-              backgroundColor: "rgba(249, 115, 22, 0.1)",
-              yAxisID: "y",
-              tension: 0.25,
-              borderWidth: 2,
-              pointRadius: series.length > 80 ? 0 : 2,
-              spanGaps: true
-            },
-            {
-              label: "Humidity (%)",
-              data: series.map(function(r) { return r.humidity; }),
-              borderColor: "#38bdf8",
-              backgroundColor: "rgba(56, 189, 248, 0.08)",
-              yAxisID: "y1",
-              tension: 0.25,
-              borderWidth: 2,
-              pointRadius: series.length > 80 ? 0 : 2,
-              spanGaps: true
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          interaction: { mode: "index", intersect: false },
-          plugins: {
-            legend: { labels: { color: textColor, boxWidth: 12, font: { size: 11 } } }
-          },
-          scales: {
-            x: { grid: { color: gridColor }, ticks: { color: textColor, maxTicksLimit: 12, font: { size: 10 } } },
-            y: { type: "linear", position: "left", grid: { color: gridColor }, ticks: { color: "#f97316", font: { size: 10 } }, title: { display: true, text: "°C", color: "#f97316" } },
-            y1: { type: "linear", position: "right", grid: { drawOnChartArea: false }, ticks: { color: "#38bdf8", font: { size: 10 } }, title: { display: true, text: "% RH", color: "#38bdf8" } }
-          }
+      const xAxisTicks = {
+        color: textColor,
+        maxTicksLimit: 10,
+        font: { size: 10 },
+        callback: function(val) {
+          const d = new Date(val * 1000);
+          return selectedSensorTimeframe > 24
+            ? (d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
+            : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         }
-      });
+      };
+
+      const isCompare = (bleSensorViewMode === "compare");
+      if (!isCompare) {
+        const primaryMac = activeMacs[0];
+        const primaryName = nameMap[primaryMac] || primaryMac;
+        const series = hist.filter(function(r) { return String(r.mac || "").toUpperCase() === primaryMac; });
+        const tempPts = buildBleSensorPoints(series, "temp_c");
+        const humPts = buildBleSensorPoints(series, "humidity");
+        if (statusEl) statusEl.innerHTML = 'Showing <strong style="color:var(--text-main);">' + escapeHtml(primaryName) + '</strong> (' + series.length + ' readings in last ' + selectedSensorTimeframe + 'h)';
+
+        bleSensorChartInstance = new Chart(ctx, {
+          type: "line",
+          data: {
+            datasets: [
+              {
+                label: primaryName + " — Temp (°C)",
+                data: tempPts,
+                borderColor: "#f97316",
+                backgroundColor: "rgba(249, 115, 22, 0.1)",
+                yAxisID: "y",
+                tension: 0.25,
+                borderWidth: 2,
+                pointRadius: tempPts.length > 80 ? 0 : 2,
+                spanGaps: false
+              },
+              {
+                label: primaryName + " — Humidity (%)",
+                data: humPts,
+                borderColor: "#38bdf8",
+                backgroundColor: "rgba(56, 189, 248, 0.08)",
+                yAxisID: "y1",
+                tension: 0.25,
+                borderWidth: 2,
+                pointRadius: humPts.length > 80 ? 0 : 2,
+                spanGaps: false
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "nearest", axis: "x", intersect: false },
+            plugins: {
+              legend: { labels: { color: textColor, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  title: function(items) {
+                    if (!items || !items.length) return "";
+                    return new Date(items[0].parsed.x * 1000).toLocaleString();
+                  }
+                }
+              }
+            },
+            scales: {
+              x: { type: "linear", min: cutoffSec, max: nowSec, grid: { color: gridColor }, ticks: xAxisTicks },
+              y: { type: "linear", position: "left", grid: { color: gridColor }, ticks: { color: "#f97316", font: { size: 10 } }, title: { display: true, text: "°C", color: "#f97316" } },
+              y1: { type: "linear", position: "right", grid: { drawOnChartArea: false }, ticks: { color: "#38bdf8", font: { size: 10 } }, title: { display: true, text: "% RH", color: "#38bdf8" } }
+            }
+          }
+        });
+      } else {
+        const metricMeta = {
+          temp_c: { label: "Temperature (°C)", unit: "°C" },
+          humidity: { label: "Humidity (% RH)", unit: "%" },
+          battery: { label: "Battery (%)", unit: "%" }
+        }[bleSensorCompareMetric] || { label: "Temperature (°C)", unit: "°C" };
+
+        const datasets = [];
+        activeMacs.forEach(function(mac, i) {
+          const series = hist.filter(function(r) { return String(r.mac || "").toUpperCase() === mac; });
+          const pts = buildBleSensorPoints(series, bleSensorCompareMetric);
+          if (pts.length === 0) return;
+          const color = colorMap[mac] || BLE_SENSOR_COLORS[i % BLE_SENSOR_COLORS.length];
+          datasets.push({
+            label: (nameMap[mac] || mac) + " (" + metricMeta.unit + ")",
+            data: pts,
+            borderColor: color,
+            backgroundColor: color + "1a",
+            tension: 0.25,
+            borderWidth: 2,
+            pointRadius: pts.length > 80 ? 0 : 2,
+            spanGaps: false
+          });
+        });
+
+        if (statusEl) {
+          statusEl.innerHTML = 'Comparing <strong style="color:var(--text-main);">' + datasets.length + ' sensor' + (datasets.length === 1 ? '' : 's') + '</strong> &bull; ' + metricMeta.label + ' (last ' + selectedSensorTimeframe + 'h)';
+        }
+
+        bleSensorChartInstance = new Chart(ctx, {
+          type: "line",
+          data: { datasets: datasets },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: "nearest", axis: "x", intersect: false },
+            plugins: {
+              legend: { labels: { color: textColor, boxWidth: 12, font: { size: 11 } } },
+              tooltip: {
+                callbacks: {
+                  title: function(items) {
+                    if (!items || !items.length) return "";
+                    return new Date(items[0].parsed.x * 1000).toLocaleString();
+                  }
+                }
+              }
+            },
+            scales: {
+              x: { type: "linear", min: cutoffSec, max: nowSec, grid: { color: gridColor }, ticks: xAxisTicks },
+              y: {
+                type: "linear",
+                position: "left",
+                grid: { color: gridColor },
+                ticks: { color: textColor, font: { size: 10 } },
+                title: { display: true, text: metricMeta.label, color: textColor }
+              }
+            }
+          }
+        });
+      }
     }
 
     function renderMultiRadioSection(data) {
