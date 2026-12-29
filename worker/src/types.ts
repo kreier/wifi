@@ -7,6 +7,10 @@ export interface Env {
   OTA_BUCKET?: R2Bucket;
   ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
+  CONFIG_KEK?: string;
+  ALERT_WEBHOOK_URL?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
 }
 
 export interface StationRecord {
@@ -26,7 +30,15 @@ export interface StationRecord {
   pending_config_enc?: string | null;
   config_version?: number | null;
   config_synced_at?: number | null;
+  reset_reason?: string | null;
+  boot_count?: number | null;
+  free_heap?: number | null;
+  max_alloc_heap?: number | null;
+  spool_pending?: number | null;
+  country_code?: string | null;
 }
+
+export type StationPublicRecord = Omit<StationRecord, "device_token" | "config_enc" | "pending_config_enc">;
 
 export interface EncryptedConfigEnvelope {
   alg: "AES-256-GCM";
@@ -45,6 +57,14 @@ export interface StationRemoteConfigPayload {
   station_id?: string;
   description?: string;
   power_mode?: number;
+  powerbank_keepalive?: boolean;
+  light_sleep_enabled?: boolean;
+  backup_enabled?: boolean;
+  backup_ssid?: string;
+  backup_pass?: string;
+  country_code?: string;
+  dwell_ms_2g?: number;
+  dwell_ms_5g?: number;
   networks: MonitoredNetworkItem[];
 }
 
@@ -55,6 +75,7 @@ export interface MeasurementRecord {
   ssid: string;
   bssid: string | null;
   channel: number | null;
+  rssi?: number | null;
   assoc_ms: number | null;
   dhcp_ms: number | null;
   google_ms: number | null;
@@ -127,6 +148,7 @@ export interface NetworkPayload {
   ssid: string;
   bssid?: string;
   channel?: number;
+  rssi?: number;
   assoc_ms?: number;
   dhcp_ms?: number;
   http_latencies?: {
@@ -389,6 +411,12 @@ export interface TelemetryCyclePayload {
   board_type?: string;
   firmware_version?: string;
   is_canary?: boolean;
+  reset_reason?: string;
+  boot_count?: number;
+  free_heap?: number;
+  max_alloc_heap?: number;
+  spool_pending?: number;
+  country_code?: string;
   networks?: NetworkPayload[];
   scan_survey?: SurveyPayload[];
   diagnostics?: NetworkDiagnosticsPayload | NetworkDiagnosticsPayload[];
@@ -396,6 +424,81 @@ export interface TelemetryCyclePayload {
   bluetooth?: BluetoothPayload;
   ieee802154?: I154Payload;
   matter_mdns?: MatterMdnsPayload[];
+}
+
+export interface DailySensorSummaryRecord {
+  station_id: string;
+  date: string;
+  mac: string;
+  name: string | null;
+  vendor: string | null;
+  sample_count: number;
+  temp_min: number | null;
+  temp_avg: number | null;
+  temp_max: number | null;
+  hum_min: number | null;
+  hum_avg: number | null;
+  hum_max: number | null;
+  batt_min: number | null;
+  batt_avg: number | null;
+  rssi_avg: number | null;
+}
+
+export interface AlertConfigRecord {
+  id?: number;
+  enabled: number;
+  webhook_type: "discord" | "telegram" | "generic";
+  webhook_url: string | null;
+  telegram_chat_id: string | null;
+  offline_minutes: number;
+  battery_low_mv: number;
+  airtime_high_pct: number;
+  sensor_batt_low_pct: number;
+  sensor_temp_min: number | null;
+  sensor_temp_max: number | null;
+  alert_captive_portal: number;
+  alert_outage: number;
+  cooldown_minutes: number;
+  updated_at: number;
+}
+
+export interface AlertStateRecord {
+  alert_key: string;
+  station_id: string;
+  rule_type: string;
+  status: "open" | "resolved";
+  last_triggered: number;
+  last_resolved: number | null;
+  last_message: string | null;
+}
+
+export interface FleetStationOverview {
+  station_id: string;
+  description: string | null;
+  last_seen: number | null;
+  firmware_version: string | null;
+  board_type: string | null;
+  battery_mv: number | null;
+  is_canary: number;
+  reset_reason: string | null;
+  boot_count: number | null;
+  free_heap: number | null;
+  max_alloc_heap: number | null;
+  spool_pending: number | null;
+  country_code: string | null;
+  online: boolean;
+  fw_outdated: boolean;
+  network_count: number;
+  healthy_networks: number;
+  worst_latency_ms: number | null;
+  captive_portal: boolean;
+  peak_airtime_2g: number | null;
+  peak_airtime_5g: number | null;
+  sensor_count: number;
+  latest_temp_c: number | null;
+  latest_humidity: number | null;
+  latest_sensor_name: string | null;
+  z154_packets: number | null;
 }
 
 export interface StationOverviewCacheRecord {

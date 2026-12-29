@@ -69,10 +69,16 @@ public:
         config.power_mode = prefs.getUChar("pwr_mode", POWER_AUTO);
         if (config.power_mode > POWER_ALWAYS_ON_2M) config.power_mode = POWER_AUTO;
         config.backup_enabled = prefs.getBool("bkp_en", false);
-        String bkpSsid = prefs.getString("bkp_ssid", "S24");
-        String bkpPass = prefs.getString("bkp_pass", "12345678");
+        String bkpSsid = prefs.getString("bkp_ssid", "");
+        String bkpPass = prefs.getString("bkp_pass", "");
         strlcpy(config.backup_ssid, bkpSsid.c_str(), sizeof(config.backup_ssid));
         strlcpy(config.backup_pass, bkpPass.c_str(), sizeof(config.backup_pass));
+        String cc = prefs.getString("cc", "VN");
+        if (cc.length() != 2) cc = "VN";
+        cc.toUpperCase();
+        strlcpy(config.country_code, cc.c_str(), sizeof(config.country_code));
+        config.dwell_ms_2g = prefs.getUShort("dw_2g", 0);
+        config.dwell_ms_5g = prefs.getUShort("dw_5g", 0);
         config.is_configured = prefs.getBool("is_cfg", (strlen(config.station_id) > 0 && config.network_count > 0));
         config.is_canary = prefs.getBool("is_canary", false);
         prefs.end();
@@ -131,6 +137,9 @@ public:
         prefs.putBool("bkp_en", config.backup_enabled);
         prefs.putString("bkp_ssid", config.backup_ssid);
         prefs.putString("bkp_pass", config.backup_pass);
+        prefs.putString("cc", config.country_code);
+        prefs.putUShort("dw_2g", config.dwell_ms_2g);
+        prefs.putUShort("dw_5g", config.dwell_ms_5g);
         prefs.putBool("is_canary", config.is_canary);
         prefs.putBool("is_cfg", config.is_configured);
         prefs.end();

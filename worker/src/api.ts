@@ -20,10 +20,12 @@ import { Database } from "./db";
 const ISOLATE_CACHE = new Map<string, { cachedAt: number; data: string }>();
 const HISTORY_CACHE = new Map<string, { cachedAt: number; data: string }>();
 let STATIONS_CACHE: { cachedAt: number; data: string } | null = null;
+let FLEET_CACHE: { cachedAt: number; data: string } | null = null;
 const ISOLATE_CACHE_TTL_SEC = 15; // 15 seconds L1 per-isolate cache to avoid stale cross-isolate reads
 const CACHE_TTL_SEC = 21600; // 6 hours — L2 D1 cache kept fresh incrementally on every /data telemetry POST
 const HISTORY_CACHE_TTL_SEC = 600; // 10 minutes for lazy 48h/7d chart requests
 const STATIONS_CACHE_TTL_SEC = 60; // 1 minute cache for station list
+const FLEET_CACHE_TTL_SEC = 30; // 30s cache for fleet overview grid
 
 export function invalidateMemoryCache(stationId?: string) {
   if (stationId) {
@@ -38,6 +40,7 @@ export function invalidateMemoryCache(stationId?: string) {
     HISTORY_CACHE.clear();
   }
   STATIONS_CACHE = null;
+  FLEET_CACHE = null;
 }
 
 export interface TelemetryCachePatch {
@@ -46,6 +49,12 @@ export interface TelemetryCachePatch {
   firmware_version?: string;
   board_type?: string;
   battery_mv?: number;
+  reset_reason?: string;
+  boot_count?: number;
+  free_heap?: number;
+  max_alloc_heap?: number;
+  spool_pending?: number;
+  country_code?: string;
   measurements: MeasurementRecord[];
   surveys: ScanSurveyRecord[];
   latestScanTimestamp: number | null;
@@ -110,14 +119,21 @@ export async function patchOverviewCacheOnTelemetry(
       return;
     }
 
-    // 2. Patch station metadata
+    // 2. Patch station metadata & device health
     if (overview.station) {
       overview.station.last_seen = now;
       if (patch.description) overview.station.description = patch.description;
       if (patch.firmware_version) overview.station.firmware_version = patch.firmware_version;
       if (patch.board_type) overview.station.board_type = patch.board_type;
       if (patch.battery_mv !== undefined) overview.station.battery_mv = patch.battery_mv;
+      if (patch.reset_reason) overview.station.reset_reason = patch.reset_reason;
+      if (patch.boot_count !== undefined) overview.station.boot_count = patch.boot_count;
+      if (patch.free_heap !== undefined) overview.station.free_heap = patch.free_heap;
+      if (patch.max_alloc_heap !== undefined) overview.station.max_alloc_heap = patch.max_alloc_heap;
+      if (patch.spool_pending !== undefined) overview.station.spool_pending = patch.spool_pending;
+      if (patch.country_code) overview.station.country_code = patch.country_code;
     }
+    FLEET_CACHE = null;
 
     const cutoff26h = now - 26 * 3600;
     const cutoff24h = now - 24 * 3600;
@@ -262,8 +278,12 @@ export async function patchOverviewCacheOnTelemetry(
       for (const s of (overview.latest_ble_sensors || []) as BleSensorReadingRecord[]) {
         if (s.mac) latestSensMap.set(s.mac.toUpperCase(), s);
       }
-      const sensHistList: BleSensorReadingRecord[] = ((overview.ble_sensor_history || []) as BleSensorReadingRecord[])
-        .filter(s => s.timestamp >= cutoff26h);
+      const sensHistMap = new Map<string, BleSensorReadingRecord>();
+      for (const s of ((overview.ble_sensor_history || []) as BleSensorReadingRecord[])) {
+        if (s.timestamp >= cutoff26h && s.mac) {
+          sensHistMap.set(`${s.mac.toUpperCase()}|${s.timestamp}`, s);
+        }
+      }
 
       for (const upd of patch.bluetoothUpdates) {
         const bt = upd.payload;
@@ -346,8 +366,10 @@ export async function patchOverviewCacheOnTelemetry(
               battery: typeof d.battery === "number" ? Math.round(d.battery) : (prevS?.battery ?? null),
               rssi: typeof d.rssi === "number" ? d.rssi : (prevS?.rssi ?? null)
             };
-            latestSensMap.set(macUp, rec);
-            if (upd.timestamp >= cutoff26h) sensHistList.push(rec);
+            if (!prevS || upd.timestamp >= prevS.timestamp) {
+              latestSensMap.set(macUp, rec);
+            }
+            if (upd.timestamp >= cutoff26h) sensHistMap.set(`${macUp}|${upd.timestamp}`, rec);
           }
           const k = (d.address || d.fingerprint || "").trim().toUpperCase();
           if (!k) continue;
@@ -399,7 +421,7 @@ export async function patchOverviewCacheOnTelemetry(
       overview.recent_bluetooth_devices = recentBtList;
       overview.inactive_bluetooth = recentBtList;
       overview.latest_ble_sensors = Array.from(latestSensMap.values()).sort((a, b) => b.timestamp - a.timestamp);
-      overview.ble_sensor_history = sensHistList.sort((a, b) => a.timestamp - b.timestamp);
+      overview.ble_sensor_history = Array.from(sensHistMap.values()).sort((a, b) => a.timestamp - b.timestamp);
     }
 
     // 7b. Patch IEEE 802.15.4 & Wi-Fi Matter/Thread discovery
@@ -426,7 +448,9 @@ export async function patchOverviewCacheOnTelemetry(
               ? JSON.stringify(upd.matter_mdns)
               : (prev154?.matter_mdns_json ?? null)
           };
-          overview.latest_802154 = rec;
+          if (!prev154 || upd.timestamp >= prev154.timestamp) {
+            overview.latest_802154 = rec;
+          }
           if (upd.timestamp >= cutoff26h) hist154.push(rec);
           for (const nd of (upd.z154.nodes || [])) {
             const nk = `${nd.proto}|${nd.ch}|${nd.pan}|${nd.src}`.toUpperCase();
@@ -442,8 +466,10 @@ export async function patchOverviewCacheOnTelemetry(
               frame_type: nd.type,
               rssi: prevN?.rssi != null ? Math.max(prevN.rssi, nd.rssi) : nd.rssi,
               lqi: nd.lqi,
-              total_packets: (prevN?.total_packets ?? 0) + (nd.pkts || 1),
-              last_seen: upd.timestamp
+              total_packets: (prevN && upd.timestamp <= prevN.last_seen)
+                ? prevN.total_packets
+                : ((prevN?.total_packets ?? 0) + (nd.pkts || 1)),
+              last_seen: Math.max(upd.timestamp, prevN?.last_seen ?? 0)
             });
           }
         }
@@ -478,7 +504,8 @@ export async function patchOverviewCacheOnTelemetry(
           channel_max_airtime: u.channel_max_airtime ?? prev?.channel_max_airtime ?? "[]",
           ble_max_unique: Math.max(prev?.ble_max_unique ?? 0, u.ble_max_unique),
           classic_max: Math.max(prev?.classic_max ?? 0, u.classic_max),
-          battery_mv: u.battery_mv ?? prev?.battery_mv ?? null
+          battery_mv: u.battery_mv ?? prev?.battery_mv ?? null,
+          z154_max_pkts: Math.max(prev?.z154_max_pkts ?? 0, u.z154_max_pkts ?? 0)
         });
       }
       overview.daily_30min_summaries = Array.from(slotMap.values()).sort(
@@ -567,6 +594,41 @@ export async function handleApiStations(_request: Request, env: Env): Promise<Re
   });
 }
 
+export async function handleApiFleetOverview(_request: Request, env: Env): Promise<Response> {
+  const now = Math.floor(Date.now() / 1000);
+  if (FLEET_CACHE && (now - FLEET_CACHE.cachedAt) < FLEET_CACHE_TTL_SEC) {
+    return new Response(FLEET_CACHE.data, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "X-Cache": "HIT-ISOLATE",
+        "Cache-Control": "public, max-age=30"
+      }
+    });
+  }
+
+  const db = new Database(env);
+  const stableVersion = env.STABLE_VERSION || "1.4.0";
+  const stations = await db.getFleetOverview(stableVersion);
+  const payload = JSON.stringify({
+    stable_version: stableVersion,
+    generated_at: now,
+    stations
+  });
+  FLEET_CACHE = { cachedAt: now, data: payload };
+
+  return new Response(payload, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json",
+      "Access-Control-Allow-Origin": "*",
+      "X-Cache": "MISS",
+      "Cache-Control": "public, max-age=30"
+    }
+  });
+}
+
 export async function handleApiStationDetail(stationId: string, _request: Request, env: Env): Promise<Response> {
   const now = Math.floor(Date.now() / 1000);
 
@@ -622,7 +684,14 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     last_seen: station.last_seen,
     firmware_version: station.firmware_version ?? null,
     board_type: station.board_type ?? null,
-    battery_mv: station.battery_mv ?? null
+    battery_mv: station.battery_mv ?? null,
+    is_canary: station.is_canary ? 1 : 0,
+    reset_reason: station.reset_reason ?? null,
+    boot_count: station.boot_count ?? null,
+    free_heap: station.free_heap ?? null,
+    max_alloc_heap: station.max_alloc_heap ?? null,
+    spool_pending: station.spool_pending ?? null,
+    country_code: station.country_code ?? null
   };
 
   const since24h = now - 86400;
@@ -640,8 +709,10 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     daily30MinSummaries,
     latestBleSensors,
     bleSensorHistory,
+    dailySensorSummaries,
     latest802154Raw,
-    z154History
+    z154History,
+    btBundle
   ] = await Promise.all([
     db.getLatestMeasurements(stationId),
     db.getLatestSurveyWithTimestamp(stationId),
@@ -654,8 +725,10 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     db.getDaily30MinSummaries(stationId, 28),
     db.getLatestBleSensors(stationId),
     db.getBleSensorHistory(stationId, 24),
+    db.getDailySensorSummaries(stationId, 90),
     db.getLatest802154(stationId),
-    db.getRecent802154Scans(stationId, 24)
+    db.getRecent802154Scans(stationId, 24),
+    db.getRecentBluetoothBundle(stationId, 24)
   ]);
 
   // Extract discovered APs & 802.15.4 nodes from the single-row JSON columns (0 extra D1 reads!)
@@ -696,9 +769,6 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
   }
   batteryHistory.sort((a, b) => a.timestamp - b.timestamp);
 
-  // Single 24h Bluetooth query yields both 24h trend history AND 24h device catalog
-  const btBundle = await db.getRecentBluetoothBundle(stationId, 24, latestBluetooth);
-
   let matterMdnsParsed: MatterMdnsPayload[] = [];
   if (latest802154?.matter_mdns_json) {
     try {
@@ -729,6 +799,7 @@ export async function handleApiStationDetail(stationId: string, _request: Reques
     recent_bluetooth_devices: btBundle.recentDevices,
     latest_ble_sensors: latestBleSensors,
     ble_sensor_history: bleSensorHistory,
+    daily_sensor_summaries: dailySensorSummaries,
     latest_802154: latest802154,
     z154_history: z154History,
     discovered_154_nodes: discovered154Nodes,
@@ -759,16 +830,17 @@ export async function handleApiStationHistory(stationId: string, request: Reques
   const type = (url.searchParams.get("type") || "").toLowerCase();
   const rawHours = parseInt(url.searchParams.get("hours") || "168", 10);
   const hours = Math.min(168, Math.max(24, isNaN(rawHours) ? 168 : rawHours));
+  const days = Math.min(365, Math.max(7, parseInt(url.searchParams.get("days") || "90", 10) || 90));
 
-  if (!["latency", "channel", "bluetooth", "sensors", "802154"].includes(type)) {
-    return new Response(JSON.stringify({ error: "Invalid type parameter (expected latency, channel, bluetooth, sensors, or 802154)" }), {
+  if (!["latency", "channel", "bluetooth", "sensors", "sensor_daily", "802154"].includes(type)) {
+    return new Response(JSON.stringify({ error: "Invalid type parameter (expected latency, channel, bluetooth, sensors, sensor_daily, or 802154)" }), {
       status: 400,
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
     });
   }
 
   const now = Math.floor(Date.now() / 1000);
-  const cacheKey = `${stationId}:${type}:${hours}`;
+  const cacheKey = `${stationId}:${type}:${type === "sensor_daily" ? days : hours}`;
   const cached = HISTORY_CACHE.get(cacheKey);
   if (cached && (now - cached.cachedAt) < HISTORY_CACHE_TTL_SEC) {
     return new Response(cached.data, {
@@ -798,6 +870,10 @@ export async function handleApiStationHistory(stationId: string, request: Reques
   } else if (type === "sensors") {
     const rows = await db.getBleSensorHistory(stationId, hours);
     payloadObj.ble_sensor_history = rows;
+  } else if (type === "sensor_daily") {
+    const rows = await db.getDailySensorSummaries(stationId, days);
+    payloadObj.days = days;
+    payloadObj.daily_sensor_summaries = rows;
   } else if (type === "802154") {
     const rows = await db.getRecent802154Scans(stationId, hours);
     payloadObj.z154_history = rows;
@@ -817,31 +893,144 @@ export async function handleApiStationHistory(stationId: string, request: Reques
   });
 }
 
+export function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  let str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
 export async function handleApiExport(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const stationId = url.searchParams.get("station_id");
-  const format = url.searchParams.get("format") || "json";
+  const stationId = url.searchParams.get("station_id")?.trim();
+  const format = (url.searchParams.get("format") || "json").toLowerCase();
+  const dataset = (url.searchParams.get("dataset") || "measurements").toLowerCase();
+  const fromRaw = url.searchParams.get("from");
+  const toRaw = url.searchParams.get("to");
+  const limitRaw = parseInt(url.searchParams.get("limit") || "5000", 10);
+  const limit = isNaN(limitRaw) ? 5000 : Math.min(10000, Math.max(1, limitRaw));
 
-  const db = new Database(env);
+  const parseTs = (v: string | null): number | null => {
+    if (!v) return null;
+    if (/^\d+$/.test(v.trim())) return parseInt(v.trim(), 10);
+    const ms = Date.parse(v.trim());
+    return isNaN(ms) ? null : Math.floor(ms / 1000);
+  };
+  const fromTs = parseTs(fromRaw);
+  const toTs = parseTs(toRaw);
+
+  const corsHeaders = { "Access-Control-Allow-Origin": "*" };
+
   if (!stationId) {
     return new Response(JSON.stringify({ error: "station_id parameter required" }), {
       status: 400,
-      headers: { "Content-Type": "application/json" }
+      headers: { "Content-Type": "application/json", ...corsHeaders }
     });
   }
 
-  const measurements = await db.getRecentMeasurements(stationId, 1000);
+  if (!["measurements", "sensors", "channels", "bluetooth"].includes(dataset)) {
+    return new Response(JSON.stringify({ error: "Invalid dataset (expected measurements, sensors, channels, or bluetooth)" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json", ...corsHeaders }
+    });
+  }
+
+  const db = new Database(env);
+  const station = await db.getStationById(stationId);
+  if (!station || station.is_hidden) {
+    return new Response(JSON.stringify({ error: "Station not found" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json", ...corsHeaders }
+    });
+  }
+
+  const safeFilePrefix = stationId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const buildCsv = (headers: string[], rows: unknown[][]): string => {
+    return [headers.join(","), ...rows.map(r => r.map(escapeCsvCell).join(","))].join("\n") + "\n";
+  };
+
+  if (dataset === "sensors") {
+    const rows = await db.getBleSensorsForExport(stationId, fromTs, toTs, limit);
+    if (format === "csv") {
+      const csv = buildCsv(
+        ["timestamp", "mac", "name", "vendor", "ble_ver", "temp_c", "humidity", "battery", "rssi"],
+        rows.map(r => [r.timestamp, r.mac, r.name, r.vendor, r.ble_ver, r.temp_c, r.humidity, r.battery, r.rssi])
+      );
+      return new Response(csv, {
+        status: 200,
+        headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${safeFilePrefix}-sensors.csv"`, ...corsHeaders }
+      });
+    }
+    return new Response(JSON.stringify(rows, null, 2), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="${safeFilePrefix}-sensors.json"`, ...corsHeaders }
+    });
+  }
+
+  if (dataset === "channels") {
+    const rows = await db.getChannelUtilizationForExport(stationId, fromTs, toTs, Math.min(2000, limit));
+    if (format === "csv") {
+      const csv = buildCsv(
+        ["timestamp", "channel", "airtime_pct", "unique_transmitters", "mgmt_frames", "data_frames", "ctrl_frames", "rssi_hist", "scan_duration_ms"],
+        rows.map(r => [r.timestamp, r.channel, r.airtime_pct, r.unique_transmitters, r.mgmt_frames, r.data_frames, r.ctrl_frames, r.rssi_hist, r.scan_duration_ms])
+      );
+      return new Response(csv, {
+        status: 200,
+        headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${safeFilePrefix}-channels.csv"`, ...corsHeaders }
+      });
+    }
+    return new Response(JSON.stringify(rows, null, 2), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="${safeFilePrefix}-channels.json"`, ...corsHeaders }
+    });
+  }
+
+  if (dataset === "bluetooth") {
+    const rows = await db.getBluetoothForExport(stationId, fromTs, toTs, limit);
+    if (format === "csv") {
+      const csv = buildCsv(
+        ["timestamp", "scan_mode", "ble_total_packets", "ble_total_macs", "ble_unique_devices", "ble_random_macs", "ble_public_macs", "ble_4_count", "ble_5_count", "ble_sensors", "ble_beacons", "ble_smartphones", "ble_wearables", "ble_audio", "ble_other", "classic_total", "scan_duration_ms"],
+        rows.map(r => [r.timestamp, r.scan_mode, r.ble_total_packets, r.ble_total_macs, r.ble_unique_devices, r.ble_random_macs, r.ble_public_macs, r.ble_4_count, r.ble_5_count, r.ble_sensors, r.ble_beacons, r.ble_smartphones, r.ble_wearables, r.ble_audio, r.ble_other, r.classic_total, r.scan_duration_ms])
+      );
+      return new Response(csv, {
+        status: 200,
+        headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${safeFilePrefix}-bluetooth.csv"`, ...corsHeaders }
+      });
+    }
+    return new Response(JSON.stringify(rows, null, 2), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="${safeFilePrefix}-bluetooth.json"`, ...corsHeaders }
+    });
+  }
+
+  const measurements = await db.getMeasurementsForExport(stationId, fromTs, toTs, limit);
 
   if (format === "csv") {
-    let csv = "timestamp,ssid,assoc_ms,dhcp_ms,cloudflare_ms,google_ms,microsoft_ms,facebook_ms,netflix_ms,status\n";
-    for (const m of measurements) {
-      csv += `${m.timestamp},"${m.ssid}",${m.assoc_ms ?? ""},${m.dhcp_ms ?? ""},${m.cloudflare_ms ?? ""},${m.google_ms ?? ""},${m.microsoft_ms ?? ""},${m.facebook_ms ?? ""},${m.netflix_ms ?? ""},"${m.status ?? ""}"\n`;
-    }
+    const csv = buildCsv(
+      [
+        "timestamp", "ssid", "bssid", "channel", "rssi",
+        "assoc_ms", "dhcp_ms", "gateway_ms", "dns_ipv4_ms", "dns_ipv6_ms",
+        "cloudflare_ms", "google_ms", "microsoft_ms", "facebook_ms", "netflix_ms", "apple_ms",
+        "battery_mv", "scan_duration_ms", "status"
+      ],
+      measurements.map(m => [
+        m.timestamp, m.ssid, m.bssid, m.channel, m.rssi,
+        m.assoc_ms, m.dhcp_ms, m.gateway_ms, m.dns_ipv4_ms, m.dns_ipv6_ms,
+        m.cloudflare_ms, m.google_ms, m.microsoft_ms, m.facebook_ms, m.netflix_ms, m.apple_ms,
+        m.battery_mv, m.scan_duration_ms, m.status
+      ])
+    );
     return new Response(csv, {
       status: 200,
       headers: {
-        "Content-Type": "text/csv",
-        "Content-Disposition": `attachment; filename="${stationId}-telemetry.csv"`
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${safeFilePrefix}-telemetry.csv"`,
+        ...corsHeaders
       }
     });
   }
@@ -850,7 +1039,8 @@ export async function handleApiExport(request: Request, env: Env): Promise<Respo
     status: 200,
     headers: {
       "Content-Type": "application/json",
-      "Content-Disposition": `attachment; filename="${stationId}-telemetry.json"`
+      "Content-Disposition": `attachment; filename="${safeFilePrefix}-telemetry.json"`,
+      ...corsHeaders
     }
   });
 }

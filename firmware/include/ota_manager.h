@@ -4,10 +4,18 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
+#include <Update.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include "app_state.h"
 #include "app_config.h"
+#include "trusted_ca.h"
+
+#if __has_include(<mbedtls/sha256.h>)
+#include <mbedtls/version.h>
+#include <mbedtls/sha256.h>
+#define OTA_HAS_MBEDTLS_SHA256 1
+#endif
 
 class OtaManager {
 public:
@@ -47,7 +55,7 @@ public:
         Serial.printf("[OTA] Checking for firmware updates at: %s\n", checkEndpoint.c_str());
 
         WiFiClientSecure client;
-        client.setInsecure(); // Cloudflare TLS validation
+        configureTlsClient(client);
 
         HTTPClient http;
         http.setTimeout(15000);
@@ -77,7 +85,6 @@ public:
                 return false;
             }
 
-            // Sync canary track setting from server
             if (doc["is_canary"].is<bool>()) {
                 bool serverCanary = doc["is_canary"].as<bool>();
                 if (pIsCanary && *pIsCanary != serverCanary) {
@@ -93,10 +100,17 @@ public:
             bool updateAvailable = doc["update_available"] | false;
             const char *targetVersion = doc["target_version"] | "";
             const char *binUrl = doc["url"] | "";
+            const char *expectedSha256 = doc["sha256"] | "";
             const char *track = doc["track"] | "";
             bool allowDowngrade = doc["allow_downgrade"] | false;
 
             if (updateAvailable && strlen(binUrl) > 0) {
+                String urlStr(binUrl);
+                if (!urlStr.startsWith("https://")) {
+                    Serial.println(F("[OTA] REJECTED: Only https:// OTA URLs are permitted."));
+                    return false;
+                }
+
                 bool isCanaryBuild = (strcmp(track, "canary") == 0) ||
                                      (strstr(targetVersion, "canary") != nullptr) ||
                                      (strstr(targetVersion, "beta") != nullptr);
@@ -107,7 +121,6 @@ public:
                     return false;
                 }
 
-                // Safeguard: Never accept an automatic downgrade or equal version
                 if (!allowDowngrade && compareSemVer(String(targetVersion), currentVersion) <= 0) {
                     Serial.printf("[OTA] Ignoring downgrade/same version offer (Target: %s <= Current: %s)\n",
                                   targetVersion, currentVersion.c_str());
@@ -117,9 +130,12 @@ public:
                 Serial.println(F("\n=========================================="));
                 Serial.printf(" [OTA] UPDATE FOUND! Target: %s (Track: %s)\n", targetVersion, isCanaryBuild ? "CANARY" : "STABLE");
                 Serial.printf(" [OTA] Binary URL: %s\n", binUrl);
+                if (strlen(expectedSha256) == 64) {
+                    Serial.printf(" [OTA] Expected SHA-256: %s\n", expectedSha256);
+                }
                 Serial.println(F("==========================================\n"));
 
-                return performOtaUpdate(binUrl);
+                return performOtaUpdate(urlStr, String(expectedSha256));
             } else {
                 Serial.printf("[OTA] Up to date (Running v%s)\n", currentVersion.c_str());
             }
@@ -134,13 +150,18 @@ public:
         return false;
     }
 
-    static bool performOtaUpdate(const String &binaryUrl) {
+    static bool performOtaUpdate(const String &binaryUrl, const String &expectedSha256 = "") {
         WiFiClientSecure otaClient;
-        otaClient.setInsecure();
+        configureTlsClient(otaClient);
 
-        // Automatically reboot on successful flash
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+        if (expectedSha256.length() == 64) {
+            return performVerifiedStreamingOta(otaClient, binaryUrl, expectedSha256);
+        }
+#endif
+
+        // Fallback when server did not provide a SHA-256 checksum (TLS root CA is still verified)
         httpUpdate.rebootOnUpdate(true);
-
         Serial.println(F("[OTA] Streaming new firmware directly to inactive OTA flash partition..."));
         t_httpUpdate_return ret = httpUpdate.update(otaClient, binaryUrl);
 
@@ -159,22 +180,173 @@ public:
         return false;
     }
 
+#if defined(OTA_HAS_MBEDTLS_SHA256)
+    static bool performVerifiedStreamingOta(WiFiClientSecure &client, const String &binaryUrl, const String &expectedHex) {
+        HTTPClient http;
+        http.setTimeout(30000);
+        http.setReuse(false);
+        if (!http.begin(client, binaryUrl)) {
+            Serial.println(F("[OTA] Failed to initialize HTTPS stream for verified OTA"));
+            return false;
+        }
+
+        int code = http.GET();
+        if (code != 200) {
+            Serial.printf("[OTA] Firmware download returned HTTP %d\n", code);
+            http.end();
+            return false;
+        }
+
+        int contentLen = http.getSize();
+        if (contentLen <= 0 || !Update.begin((size_t)contentLen)) {
+            Serial.printf("[OTA] Update.begin() failed (size=%d, err=%s)\n", contentLen, Update.errorString());
+            http.end();
+            return false;
+        }
+
+        mbedtls_sha256_context shaCtx;
+        mbedtls_sha256_init(&shaCtx);
+#if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
+        mbedtls_sha256_starts(&shaCtx, 0);
+#else
+        mbedtls_sha256_starts_ret(&shaCtx, 0);
+#endif
+
+        WiFiClient *stream = http.getStreamPtr();
+        uint8_t buf[1024];
+        size_t totalWritten = 0;
+        uint32_t lastActivity = millis();
+        bool streamOk = true;
+
+        while (totalWritten < (size_t)contentLen) {
+            size_t avail = stream->available();
+            if (avail > 0) {
+                size_t toRead = avail > sizeof(buf) ? sizeof(buf) : avail;
+                size_t got = stream->readBytes(buf, toRead);
+                if (got > 0) {
+#if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
+                    mbedtls_sha256_update(&shaCtx, buf, got);
+#else
+                    mbedtls_sha256_update_ret(&shaCtx, buf, got);
+#endif
+                    if (Update.write(buf, got) != got) {
+                        Serial.printf("[OTA] Flash write error: %s\n", Update.errorString());
+                        streamOk = false;
+                        break;
+                    }
+                    totalWritten += got;
+                    lastActivity = millis();
+                }
+            } else {
+                if (!http.connected() || (millis() - lastActivity > 15000)) {
+                    Serial.println(F("[OTA] Stream interrupted or timed out."));
+                    streamOk = false;
+                    break;
+                }
+                delay(5);
+            }
+        }
+
+        uint8_t digest[32];
+#if defined(MBEDTLS_VERSION_NUMBER) && MBEDTLS_VERSION_NUMBER >= 0x03000000
+        mbedtls_sha256_finish(&shaCtx, digest);
+#else
+        mbedtls_sha256_finish_ret(&shaCtx, digest);
+#endif
+        mbedtls_sha256_free(&shaCtx);
+        http.end();
+
+        if (!streamOk || totalWritten != (size_t)contentLen) {
+            Update.abort();
+            return false;
+        }
+
+        char actualHex[65];
+        for (int i = 0; i < 32; i++) {
+            snprintf(actualHex + (i * 2), 3, "%02x", digest[i]);
+        }
+        actualHex[64] = '\0';
+
+        if (!expectedHex.equalsIgnoreCase(actualHex)) {
+            Serial.printf("[OTA] SHA-256 MISMATCH! Expected=%s Actual=%s. Aborting without activating slot!\n",
+                          expectedHex.c_str(), actualHex);
+            Update.abort();
+            return false;
+        }
+
+        if (!Update.end(true)) {
+            Serial.printf("[OTA] Update.end() failed: %s\n", Update.errorString());
+            return false;
+        }
+
+        Serial.println(F("[OTA] SUCCESS! SHA-256 verified. Rebooting into new firmware..."));
+        delay(250);
+        ESP.restart();
+        return true;
+    }
+#endif
+
+    // SemVer 2.0.0 comparator supporting pre-release identifiers (e.g. 1.4.0-canary.1 < 1.4.0-canary.2 < 1.4.0)
     static int compareSemVer(const String &v1, const String &v2) {
+        auto stripPrefixAndBuild = [](const String &in) -> String {
+            String s = in;
+            s.trim();
+            if (s.startsWith("v") || s.startsWith("V")) s.remove(0, 1);
+            int plusIdx = s.indexOf('+');
+            if (plusIdx >= 0) s.remove(plusIdx);
+            return s;
+        };
+
+        String s1 = stripPrefixAndBuild(v1);
+        String s2 = stripPrefixAndBuild(v2);
+
+        int dash1 = s1.indexOf('-');
+        int dash2 = s2.indexOf('-');
+        String base1 = (dash1 >= 0) ? s1.substring(0, dash1) : s1;
+        String base2 = (dash2 >= 0) ? s2.substring(0, dash2) : s2;
+        String pre1  = (dash1 >= 0) ? s1.substring(dash1 + 1) : "";
+        String pre2  = (dash2 >= 0) ? s2.substring(dash2 + 1) : "";
+
         int maj1 = 0, min1 = 0, pat1 = 0;
         int maj2 = 0, min2 = 0, pat2 = 0;
-        const char *s1 = v1.c_str();
-        const char *s2 = v2.c_str();
-        if (s1[0] == 'v' || s1[0] == 'V') s1++;
-        if (s2[0] == 'v' || s2[0] == 'V') s2++;
-        sscanf(s1, "%d.%d.%d", &maj1, &min1, &pat1);
-        sscanf(s2, "%d.%d.%d", &maj2, &min2, &pat2);
+        sscanf(base1.c_str(), "%d.%d.%d", &maj1, &min1, &pat1);
+        sscanf(base2.c_str(), "%d.%d.%d", &maj2, &min2, &pat2);
         if (maj1 != maj2) return maj1 - maj2;
         if (min1 != min2) return min1 - min2;
         if (pat1 != pat2) return pat1 - pat2;
-        bool pre1 = (strchr(s1, '-') != nullptr);
-        bool pre2 = (strchr(s2, '-') != nullptr);
-        if (pre1 && !pre2) return -1;
-        if (!pre1 && pre2) return 1;
+
+        if (pre1.isEmpty() && pre2.isEmpty()) return 0;
+        if (pre1.isEmpty()) return 1;
+        if (pre2.isEmpty()) return -1;
+
+        int i1 = 0, i2 = 0;
+        while (i1 < (int)pre1.length() || i2 < (int)pre2.length()) {
+            if (i1 >= (int)pre1.length()) return -1;
+            if (i2 >= (int)pre2.length()) return 1;
+
+            int dot1 = pre1.indexOf('.', i1);
+            int dot2 = pre2.indexOf('.', i2);
+            String tok1 = (dot1 >= 0) ? pre1.substring(i1, dot1) : pre1.substring(i1);
+            String tok2 = (dot2 >= 0) ? pre2.substring(i2, dot2) : pre2.substring(i2);
+            i1 = (dot1 >= 0) ? dot1 + 1 : pre1.length();
+            i2 = (dot2 >= 0) ? dot2 + 1 : pre2.length();
+
+            if (tok1 == tok2) continue;
+
+            auto isNum = [](const String &t) -> bool {
+                if (t.isEmpty()) return false;
+                for (size_t k = 0; k < t.length(); k++) {
+                    if (!isdigit((unsigned char)t[k])) return false;
+                }
+                return true;
+            };
+            bool n1 = isNum(tok1);
+            bool n2 = isNum(tok2);
+            if (n1 && n2) return tok1.toInt() - tok2.toInt();
+            if (n1) return -1;
+            if (n2) return 1;
+            return (tok1 < tok2) ? -1 : 1;
+        }
         return 0;
     }
 };

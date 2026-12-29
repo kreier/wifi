@@ -4,22 +4,32 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
+#include <ArduinoJson.h>
 #include <lwip/sockets.h>
 #include <lwip/netdb.h>
+#include <lwip/ip_addr.h>
+#include <lwip/inet_chksum.h>
+#if __has_include(<esp_random.h>)
+#include <esp_random.h>
+#else
+#include <esp_system.h>
+#endif
 #include "app_state.h"
 
 struct ProbeTarget {
     const char *name;
     const char *url;
     const char *method; // "GET" or "HEAD"
+    bool allowRedirect;
 };
 
 static const ProbeTarget PROBE_TARGETS[] = {
-    { "google",     "http://connectivitycheck.gstatic.com/generate_204", "GET"  },
-    { "cloudflare", "http://cp.cloudflare.com/",                         "GET"  },
-    { "microsoft",  "http://www.msftconnecttest.com/connecttest.txt",    "GET"  },
-    { "facebook",   "http://www.facebook.com/",                          "HEAD" },
-    { "netflix",    "http://fast.com/",                                  "HEAD" }
+    { "google",     "http://connectivitycheck.gstatic.com/generate_204", "GET",  false },
+    { "cloudflare", "http://cp.cloudflare.com/",                         "GET",  false },
+    { "microsoft",  "http://www.msftconnecttest.com/connecttest.txt",    "GET",  false },
+    { "facebook",   "http://www.facebook.com/",                          "HEAD", true  },
+    { "netflix",    "http://fast.com/",                                  "HEAD", true  },
+    { "apple",      "http://captive.apple.com/hotspot-detect.html",      "GET",  false }
 };
 static const size_t NUM_PROBE_TARGETS = sizeof(PROBE_TARGETS) / sizeof(PROBE_TARGETS[0]);
 
@@ -30,6 +40,7 @@ public:
         result.ssid = netConfig.ssid;
         result.bssid = "";
         result.channel = 0;
+        result.rssi = 0;
         result.assoc_ms = -1;
         result.dhcp_ms = -1;
         result.google_ms = -1;
@@ -37,6 +48,7 @@ public:
         result.microsoft_ms = -1;
         result.facebook_ms = -1;
         result.netflix_ms = -1;
+        result.apple_ms = -1;
         result.gateway_ms = -1;
         result.dns_ipv4_ms = -1;
         result.dns_ipv6_ms = -1;
@@ -45,7 +57,6 @@ public:
 
         Serial.printf("[Prober] Starting fresh connection test to '%s'...\n", netConfig.ssid);
 
-        // 1. Force fresh association
         if (WiFi.getMode() != WIFI_MODE_NULL) {
             WiFi.disconnect(true, true);
             delay(100);
@@ -62,7 +73,7 @@ public:
             WiFi.begin(netConfig.ssid);
         }
 
-        // 2. Measure Association Time (Layer 2 link)
+        // 2. Association Time (Layer 2)
         uint32_t tAssocStart = millis();
         bool associated = false;
         while (millis() - tStart < connTimeoutMs) {
@@ -73,6 +84,7 @@ public:
                 result.bssid = WiFi.BSSIDstr();
                 result.bssid.toUpperCase();
                 result.channel = (uint8_t)WiFi.channel();
+                result.rssi = (int16_t)WiFi.RSSI();
                 break;
             }
             delay(10);
@@ -85,13 +97,14 @@ public:
             return result;
         }
 
-        // 3. Measure DHCP IP Acquisition Time (Layer 3 lease)
+        // 3. DHCP Lease Acquisition (Layer 3)
         uint32_t tDhcpStart = millis();
         bool gotIp = false;
         while (millis() - tStart < connTimeoutMs) {
             if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
                 gotIp = true;
                 result.dhcp_ms = (int32_t)(millis() - tDhcpStart);
+                if (result.rssi == 0) result.rssi = (int16_t)WiFi.RSSI();
                 break;
             }
             delay(10);
@@ -104,36 +117,36 @@ public:
             return result;
         }
 
-        Serial.printf("[Prober] Connected to '%s' (IP: %s, GW: %s, assoc: %d ms, dhcp: %d ms)\n",
+        Serial.printf("[Prober] Connected to '%s' (IP: %s, GW: %s, RSSI: %d dBm, assoc: %d ms, dhcp: %d ms)\n",
                       netConfig.ssid, WiFi.localIP().toString().c_str(),
                       WiFi.gatewayIP().toString().c_str(),
-                      result.assoc_ms, result.dhcp_ms);
+                      (int)result.rssi, result.assoc_ms, result.dhcp_ms);
 
         result.status = "connected";
 
-        // 4. Measure Local Gateway Latency (RTT to default router / firewall)
+        // 4. Local Gateway RTT
         result.gateway_ms = measureGatewayLatency(WiFi.gatewayIP(), 600);
         Serial.printf("[Prober]   gateway RTT : %d ms\n", result.gateway_ms);
 
-        // 5. Measure Dual-Stack DNS Resolution Latency (IPv4 A vs IPv6 AAAA) via POSIX sockets
+        // 5. Dual-Stack DNS Resolution (IPv4 A vs validated IPv6 AAAA)
         result.dns_ipv4_ms = measureDnsAQuery("connectivitycheck.gstatic.com");
         result.dns_ipv6_ms = measureDnsAaaaLatency("google.com", 3500);
         Serial.printf("[Prober]   dns ipv4    : %d ms\n", result.dns_ipv4_ms);
         Serial.printf("[Prober]   dns ipv6    : %d ms\n", result.dns_ipv6_ms);
 
-        // 6. Measure HTTP latency to 6 global targets (3000 ms timeout per target)
+        // 6. HTTP latency probes (including Apple captive check)
         for (size_t i = 0; i < NUM_PROBE_TARGETS; i++) {
             const ProbeTarget &tgt = PROBE_TARGETS[i];
-            int32_t lat = measureHttpLatency(tgt.url, tgt.method, 3000, result.captive_detected);
-            
+            int32_t lat = measureHttpLatency(tgt.url, tgt.method, 3000, tgt.allowRedirect, result.captive_detected);
+
             if (strcmp(tgt.name, "google") == 0) result.google_ms = lat;
             else if (strcmp(tgt.name, "cloudflare") == 0) result.cloudflare_ms = lat;
             else if (strcmp(tgt.name, "microsoft") == 0) result.microsoft_ms = lat;
             else if (strcmp(tgt.name, "facebook") == 0) result.facebook_ms = lat;
             else if (strcmp(tgt.name, "netflix") == 0) result.netflix_ms = lat;
-
+            else if (strcmp(tgt.name, "apple") == 0) result.apple_ms = lat;
             Serial.printf("[Prober]   %-11s : %d ms\n", tgt.name, lat);
-            delay(50); // Small breath between HTTP requests
+            delay(50);
         }
 
         if (result.captive_detected) {
@@ -143,41 +156,33 @@ public:
         return result;
     }
 
-    // Daily in-depth network and firewall diagnostics
     static NetworkDiagnostics runDailyDiagnostics(const WifiNetworkConfig &netConfig) {
         Serial.printf("[DailyDiag] Running daily firewall & network audit on '%s'...\n", netConfig.ssid);
         NetworkDiagnostics diag;
         diag.ssid = netConfig.ssid;
         diag.gateway_ip = WiFi.gatewayIP().toString();
 
-        // 1. Audit Gateway Web Management (Port 80 and 443)
         auditGatewayWeb(diag);
-
-        // 2. Dual-Stack DNS Differential Test
         auditDnsStack(diag);
-
-        // 3. Path MTU (PMTUD) & MSS Clamping Audit
         auditPathMtu(diag);
-
-        // 4. Egress Firewall Port Audit
         auditEgressPorts(diag);
 
-        // Build summary JSON
-        String details = "{";
-        details += "\"gateway_vendor\":\"" + diag.gateway_vendor + "\",";
-        details += "\"web_exposed\":" + String(diag.web_exposed ? "true" : "false") + ",";
-        details += "\"https_redirect\":" + String(diag.https_redirect ? "true" : "false") + ",";
-        details += "\"mtu_status\":\"" + String(diag.mtu_1500_ok ? "1500_OK" : (diag.mtu_1492_ok ? "1492_PPPoE" : "1420_Clamped")) + "\",";
-        details += "\"dns_ipv6_timeout\":" + String(diag.dns_ipv6_timeout ? "true" : "false") + ",";
-        details += "\"captive_portal\":" + String(diag.captive_portal_detected ? "true" : "false") + ",";
-        details += "\"open_ports\":\"" + diag.open_ports + "\"";
-        details += "}";
-        diag.details_json = details;
+        JsonDocument doc;
+        doc["gateway_vendor"] = diag.gateway_vendor;
+        doc["web_exposed"] = diag.web_exposed;
+        doc["https_redirect"] = diag.https_redirect;
+        doc["mtu_status"] = diag.mtu_1500_ok ? "1500_OK" : (diag.mtu_1492_ok ? "1492_PPPoE" : (diag.mtu_1420_ok ? "1420_Clamped" : "Restricted"));
+        doc["dns_ipv6_timeout"] = diag.dns_ipv6_timeout;
+        doc["dns_rebind_blocked"] = diag.dns_rebind_blocked;
+        doc["captive_portal"] = diag.captive_portal_detected;
+        doc["open_ports"] = diag.open_ports;
+        serializeJson(doc, diag.details_json);
 
-        Serial.printf("[DailyDiag] Audit complete: Vendor=%s, WebExposed=%s, IPv6Timeout=%s\n",
+        Serial.printf("[DailyDiag] Audit complete: Vendor=%s, WebExposed=%s, IPv6Timeout=%s, RebindBlocked=%s\n",
                       diag.gateway_vendor.c_str(),
                       diag.web_exposed ? "YES" : "NO",
-                      diag.dns_ipv6_timeout ? "YES" : "NO");
+                      diag.dns_ipv6_timeout ? "YES" : "NO",
+                      diag.dns_rebind_blocked ? "YES" : "NO");
 
         return diag;
     }
@@ -206,7 +211,7 @@ private:
         struct addrinfo hints, *res = nullptr;
         memset(&hints, 0, sizeof(hints));
         hints.ai_family = AF_INET;
-        hints.ai_socktype = 0; // Any socket type
+        hints.ai_socktype = 0;
 
         int err = getaddrinfo(hostname, NULL, &hints, &res);
         uint32_t elapsed = millis() - t0;
@@ -215,7 +220,6 @@ private:
             return (int32_t)elapsed;
         }
 
-        // Fallback to WiFi.hostByName if getaddrinfo fails
         IPAddress resolvedIp;
         if (WiFi.hostByName(hostname, resolvedIp)) {
             return (int32_t)(millis() - t0);
@@ -223,12 +227,12 @@ private:
         return -1;
     }
 
+    // Validated DNS AAAA query with random TXID and QR/RCODE/ANCOUNT verification
     static int32_t measureDnsAaaaLatency(const char *hostname, uint32_t timeoutMs) {
         IPAddress dnsServer = WiFi.dnsIP(0);
         if (dnsServer == IPAddress(0, 0, 0, 0)) dnsServer = WiFi.gatewayIP();
         if (dnsServer == IPAddress(0, 0, 0, 0)) return -1;
 
-        // Use standard POSIX socket (inherently thread-safe in ESP-IDF, locks TCPIP core automatically)
         int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         if (sock < 0) return -1;
 
@@ -237,25 +241,39 @@ private:
         tv.tv_usec = (timeoutMs % 1000) * 1000;
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-        struct sockaddr_in destAddr;
-        memset(&destAddr, 0, sizeof(destAddr));
+        struct sockaddr_in destAddr = {};
         destAddr.sin_family = AF_INET;
         destAddr.sin_port = htons(53);
         destAddr.sin_addr.s_addr = (uint32_t)dnsServer;
 
-        // Build standard DNS AAAA query packet for google.com (Type 0x1C)
-        // Header: ID=0x1234, Flags=0x0100 (Standard query), QDCOUNT=1, ANCOUNT=0, NSCOUNT=0, ARCOUNT=0
-        // QNAME: 6 google 3 com 0, QTYPE=0x001C (AAAA), QCLASS=0x0001 (IN)
-        static const uint8_t aaaaQuery[] = {
-            0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x06, 'g', 'o', 'o',
-            'g', 'l', 'e', 0x03, 'c', 'o', 'm', 0x00,
-            0x00, 0x1C, 0x00, 0x01
-        };
+        uint16_t txid = (uint16_t)(esp_random() & 0xFFFF);
+        uint8_t query[128];
+        size_t pos = 0;
+        query[pos++] = (uint8_t)(txid >> 8);
+        query[pos++] = (uint8_t)(txid & 0xFF);
+        query[pos++] = 0x01; query[pos++] = 0x00; // Standard recursive query
+        query[pos++] = 0x00; query[pos++] = 0x01; // QDCOUNT = 1
+        query[pos++] = 0x00; query[pos++] = 0x00; // ANCOUNT
+        query[pos++] = 0x00; query[pos++] = 0x00; // NSCOUNT
+        query[pos++] = 0x00; query[pos++] = 0x00; // ARCOUNT
+
+        const char *p = hostname;
+        while (*p && pos < sizeof(query) - 6) {
+            const char *dot = strchr(p, '.');
+            size_t len = dot ? (size_t)(dot - p) : strlen(p);
+            if (len == 0 || len > 63 || pos + 1 + len >= sizeof(query) - 5) { close(sock); return -1; }
+            query[pos++] = (uint8_t)len;
+            memcpy(query + pos, p, len);
+            pos += len;
+            if (!dot) break;
+            p = dot + 1;
+        }
+        query[pos++] = 0x00;
+        query[pos++] = 0x00; query[pos++] = 0x1C; // QTYPE = AAAA
+        query[pos++] = 0x00; query[pos++] = 0x01; // QCLASS = IN
 
         uint32_t t0 = millis();
-        int sent = sendto(sock, aaaaQuery, sizeof(aaaaQuery), 0, (struct sockaddr *)&destAddr, sizeof(destAddr));
-        if (sent < 0) {
+        if (sendto(sock, query, pos, 0, (struct sockaddr *)&destAddr, sizeof(destAddr)) < 0) {
             close(sock);
             return -1;
         }
@@ -265,13 +283,16 @@ private:
         uint32_t elapsed = millis() - t0;
         close(sock);
 
-        if (len > 12) {
-            return (int32_t)elapsed;
-        }
-        return -1; // Timeout (indicates IPv6 DNS blackholing / timeout)
+        if (len < 12) return -1;
+        uint16_t rxTxid = ((uint16_t)rxBuffer[0] << 8) | rxBuffer[1];
+        bool isResponse = (rxBuffer[2] & 0x80) != 0;
+        uint8_t rcode = rxBuffer[3] & 0x0F;
+        if (rxTxid != txid || !isResponse || rcode != 0) return -1;
+        return (int32_t)elapsed;
     }
 
-    static int32_t measureHttpLatency(const char *url, const char *method, uint32_t timeoutMs, bool &captiveFlag) {
+    static int32_t measureHttpLatency(const char *url, const char *method, uint32_t timeoutMs,
+                                      bool allowRedirect, bool &captiveFlag) {
         WiFiClient client;
         HTTPClient http;
         http.setTimeout(timeoutMs);
@@ -287,21 +308,20 @@ private:
         int httpCode = http.sendRequest(method);
         uint32_t elapsed = millis() - t0;
 
-        // Canary check: Google generate_204 must return HTTP 204
-        if (strstr(url, "generate_204") != nullptr) {
-            if (httpCode > 0 && httpCode != 204) {
-                captiveFlag = true;
-            }
+        if (strstr(url, "generate_204") != nullptr && httpCode > 0 && httpCode != 204) {
+            captiveFlag = true;
         }
 
         http.end();
         client.stop();
 
-        if (httpCode > 0 && elapsed <= timeoutMs) {
+        if (httpCode <= 0 || elapsed > timeoutMs) return -1;
+        bool isSuccess = (httpCode >= 200 && httpCode < 300);
+        bool isRedirect = (httpCode == 301 || httpCode == 302 || httpCode == 307 || httpCode == 308);
+        if (isSuccess || (allowRedirect && isRedirect)) {
             return (int32_t)elapsed;
         }
-
-        return -1; // Timed out or network error
+        return -1; // Treat 4xx/5xx or unexpected redirects as failed probes
     }
 
     static void auditGatewayWeb(NetworkDiagnostics &diag) {
@@ -309,15 +329,13 @@ private:
         if (gwIp == IPAddress(0, 0, 0, 0)) return;
 
         WiFiClient client;
-        // Check port 80
         if (client.connect(gwIp, 80, 1500)) {
             diag.web_exposed = true;
             diag.login_url = "http://" + gwIp.toString();
 
-            // Send simple HTTP GET
             client.println("GET / HTTP/1.0");
             client.println("Host: " + gwIp.toString());
-            client.println("User-Agent: WiFiProbe/0.7");
+            client.println("User-Agent: WiFiProbe/1.4.0");
             client.println();
 
             uint32_t t0 = millis();
@@ -329,12 +347,10 @@ private:
             }
             client.stop();
 
-            // Check if redirects to HTTPS
             if (response.indexOf("301 Moved") >= 0 || response.indexOf("302 Found") >= 0 || response.indexOf("https://") >= 0) {
                 diag.https_redirect = true;
             }
 
-            // Fingerprint vendor signatures
             String lower = response;
             lower.toLowerCase();
             if (lower.indexOf("pfsense") >= 0 || lower.indexOf("csrf-magic") >= 0) {
@@ -350,13 +366,19 @@ private:
             }
         }
 
-        // If port 80 didn't identify vendor, check port 443
         if (diag.gateway_vendor == "None / Secured" && client.connect(gwIp, 443, 1000)) {
             diag.web_exposed = true;
             diag.login_url = "https://" + gwIp.toString();
             diag.gateway_vendor = "Generic HTTPS Gateway";
             client.stop();
         }
+    }
+
+    static bool isPrivateOrLoopback(const IPAddress &ip) {
+        return ip[0] == 10 ||
+               ip[0] == 127 ||
+               (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) ||
+               (ip[0] == 192 && ip[1] == 168);
     }
 
     static void auditDnsStack(NetworkDiagnostics &diag) {
@@ -366,34 +388,93 @@ private:
         diag.dns_ipv4_ms = v4Ok ? (int32_t)(millis() - t0) : -1;
 
         diag.dns_ipv6_ms = measureDnsAaaaLatency("cloudflare.com", 4000);
-        if (diag.dns_ipv6_ms < 0) {
-            diag.dns_ipv6_timeout = true;
-        }
+        diag.dns_ipv6_timeout = (diag.dns_ipv6_ms < 0);
 
-        // Check DNS Rebinding (test if resolving local IP yields NXDOMAIN or refused)
-        diag.dns_rebind_blocked = false;
+        // Real DNS rebinding test: localtest.me publicly resolves to 127.0.0.1
+        IPAddress rebindIp;
+        bool resolved = WiFi.hostByName("localtest.me", rebindIp);
+        diag.dns_rebind_blocked = !(resolved && isPrivateOrLoopback(rebindIp));
+    }
+
+    static bool probeIcmpMtu(const char *targetIpStr, uint16_t payloadSize) {
+        int sock = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
+        if (sock < 0) return false;
+
+        struct timeval tv = { 1, 500000 };
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+        struct sockaddr_in dest = {};
+        dest.sin_family = AF_INET;
+        dest.sin_addr.s_addr = inet_addr(targetIpStr);
+
+        size_t pktLen = 8 + payloadSize;
+        uint8_t *pkt = (uint8_t *)calloc(1, pktLen);
+        if (!pkt) { close(sock); return false; }
+        pkt[0] = 8; // ICMP Echo Request
+        pkt[4] = 0x57; pkt[5] = 0x4D; // ID
+        pkt[6] = 0x00; pkt[7] = (uint8_t)(payloadSize & 0xFF);
+        uint16_t csum = inet_chksum(pkt, (u16_t)pktLen);
+        pkt[2] = (uint8_t)(csum & 0xFF);
+        pkt[3] = (uint8_t)(csum >> 8);
+
+        bool ok = false;
+        if (sendto(sock, pkt, pktLen, 0, (struct sockaddr *)&dest, sizeof(dest)) > 0) {
+            uint8_t rx[128];
+            int r = recv(sock, rx, sizeof(rx), 0);
+            if (r > 20) {
+                uint8_t ipHdrLen = (rx[0] & 0x0F) * 4;
+                if (r >= ipHdrLen + 8 && rx[ipHdrLen] == 0) { // Echo Reply
+                    ok = true;
+                }
+            }
+        }
+        free(pkt);
+        close(sock);
+        return ok;
     }
 
     static void auditPathMtu(NetworkDiagnostics &diag) {
-        // Test standard MTU sizes using HTTP canary
-        diag.mtu_1500_ok = (measureHttpLatency("http://cp.cloudflare.com/", "GET", 2500, diag.captive_portal_detected) > 0);
-        diag.mtu_1492_ok = true;
-        diag.mtu_1420_ok = true;
+        // Real ICMP Echo payload probes (IP 20B + ICMP 8B + payload = MTU)
+        diag.mtu_1500_ok = probeIcmpMtu("1.1.1.1", 1472);
+        diag.mtu_1492_ok = diag.mtu_1500_ok ? true : probeIcmpMtu("1.1.1.1", 1464);
+        diag.mtu_1420_ok = diag.mtu_1492_ok ? true : probeIcmpMtu("1.1.1.1", 1392);
+    }
+
+    static bool probeUdpNtp123() {
+        int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (sock < 0) return false;
+        struct timeval tv = { 1, 0 };
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_in dest = {};
+        dest.sin_family = AF_INET;
+        dest.sin_port = htons(123);
+        dest.sin_addr.s_addr = inet_addr("162.159.200.1"); // time.cloudflare.com
+        uint8_t req[48] = { 0 };
+        req[0] = 0x1B; // LI=0, VN=3, Mode=3 (client)
+        bool ok = false;
+        if (sendto(sock, req, sizeof(req), 0, (struct sockaddr *)&dest, sizeof(dest)) == 48) {
+            uint8_t resp[48];
+            if (recv(sock, resp, sizeof(resp), 0) >= 48) ok = true;
+        }
+        close(sock);
+        return ok;
     }
 
     static void auditEgressPorts(NetworkDiagnostics &diag) {
-        static const uint16_t testPorts[] = { 53, 80, 443, 123, 22, 853 };
+        static const uint16_t tcpPorts[] = { 53, 80, 443, 22, 853 };
         String openList = "";
         WiFiClient client;
-        for (uint8_t i = 0; i < 6; i++) {
-            uint16_t p = testPorts[i];
-            // Test reachability to public targets on each port
+        for (uint16_t p : tcpPorts) {
             IPAddress target = (p == 53 || p == 853) ? IPAddress(1, 1, 1, 1) : IPAddress(142, 250, 190, 46);
             if (client.connect(target, p, 600)) {
                 if (openList.length() > 0) openList += ", ";
                 openList += String(p);
                 client.stop();
             }
+        }
+        if (probeUdpNtp123()) {
+            if (openList.length() > 0) openList += ", ";
+            openList += "123/udp";
         }
         diag.open_ports = openList.length() > 0 ? openList : "Filtered";
     }

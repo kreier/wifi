@@ -183,36 +183,27 @@ kreier/wifi/
 │       ├── app_config.h      # Preferences NVS config & token management
 │       ├── app_main.h        # Master lifecycle & power-aware cadence manager
 │       ├── app_state.h       # Shared data models and structs
-│       ├── api_client.h      # HTTPS telemetry upload client
-│       ├── bluetooth_scanner.h # 2.4 GHz BLE & Classic scan engine
+│       ├── api_client.h      # HTTPS telemetry upload & encrypted remote config client
+│       ├── bluetooth_scanner.h # 2.4 GHz BLE 4/5, sensors & Classic scan engine
 │       ├── board_pins.h      # Hardware profile pin mappings & battery ADC
 │       ├── captive_portal.h  # Soft-AP captive portal setup server
-│       ├── channel_analyzer.h # Promiscuous 13-channel congestion survey
+│       ├── channel_analyzer.h # Promiscuous 2.4/5 GHz congestion survey
 │       ├── channel_history.h # 48-slot revolving 24h 30-minute buffer
-│       ├── latency_prober.h  # Station connection & speed probes
-│       ├── led_controller.h  # Non-blocking LED status indicator
+│       ├── config_crypto.h   # AES-256-GCM remote config encryption/decryption
+│       ├── ieee802154_scanner.h # ESP32-C6 Zigbee & Thread/Matter RF scanner
+│       ├── latency_prober.h  # Station connection, DNS, MTU, rebind & HTTP probes
+│       ├── led_controller.h  # Non-blocking status/RGB LED indicator
+│       ├── matter_mdns_probe.h # POSIX mDNS probe for Thread Border Routers & Matter
 │       ├── ntp_sync.h        # SNTP time synchronization manager
-│       ├── ota_manager.h     # Background OTA update manager
-│       ├── spool_manager.h   # Raw SPI flash circular spool
-│       └── wifi_scanner.h    # 2.4 GHz spectrum scan survey engine
-│       ├── app_main.h        # Top-level state machine & lifecycle
-│       ├── app_state.h       # Shared data models & structures
-│       ├── api_client.h      # HTTPS /register and /data client
-│       ├── bluetooth_scanner.h # 2.4 GHz BLE & Classic scan with payload de-randomization
-│       ├── board_pins.h      # Runtime board hardware presets & BatteryReader
-│       ├── captive_portal.h  # Soft-AP, captive DNS server, & setup UI
-│       ├── latency_prober.h  # Association, DHCP, DNS, and HTTP latency probes
-│       ├── channel_analyzer.h # Promiscuous 13-channel utilization & airtime analyzer
-│       ├── led_controller.h  # Non-blocking LED status indicator
-│       ├── ntp_sync.h        # SNTP synchronization engine (24h interval)
-│       ├── ota_manager.h     # Background OTA update checker & binary streaming client
-│       ├── spool_manager.h   # Raw flash partition binary circular buffer
-│       └── wifi_scanner.h    # 802.11 b/g/n spectrum analyzer
+│       ├── ota_manager.h     # CA-verified OTA updater with SHA-256 verification
+│       ├── spool_manager.h   # Circular v3 raw SPI flash offline buffer
+│       ├── trusted_ca.h      # Embedded root CA bundle for TLS verification
+│       └── wifi_scanner.h    # Dual-band 2.4/5 GHz spectrum scan survey engine
 ├── worker/                   # Cloudflare Worker & D1 Backend
 │   ├── wrangler.toml         # Worker bindings, D1 config, & cron schedule
 │   ├── package.json          # TypeScript & Cloudflare Worker dependencies
 │   ├── tsconfig.json         # TypeScript compiler configuration
-│   ├── migrations/           # D1 migrations (0001–0010: telemetry, diagnostics, battery, bluetooth)
+│   ├── migrations/           # D1 migrations (0001–0018: telemetry, diagnostics, BLE/sensors, 802.15.4, alerts, health)
 │   └── src/
 │       ├── index.ts          # Request router and scheduled event handler
 │       ├── types.ts          # Domain interfaces & payloads
@@ -530,6 +521,14 @@ Version `0.9.0` introduces automated Over-The-Air firmware updates, single unifi
    - **Canary Staged Rollouts**: The `/api/ota` endpoint queries Cloudflare D1 to enable per-station canary testing before pushing updates to the full fleet.
 
 ---
+
+## v1.4.0 Security, Reliability & Fleet Features
+
+See [docs/v1.4.0-reference.md](docs/v1.4.0-reference.md) and [ADR 0007](docs/adr/0007-v140-security-reliability-and-fleet-features.md) for the full changelog, deployment checklist, and porting playbook for `flynn0/T18`:
+- Fail-closed Worker secrets (`ADMIN_USERNAME`, `ADMIN_PASSWORD`, `MASTER_PHRASE`, `MONITOR_SECRET`), login rate limiting, protected OTA target override, token isolation, optional `CONFIG_KEK` wrapping, and CSV-injection-safe multi-dataset exports.
+- Embedded Root CA TLS verification (`trusted_ca.h`) + SHA-256 streaming OTA verification (`ota_manager.h`).
+- Circular v3 flash spool (`spool_manager.h`), deferred BT-release restart, monotonicity guards on all `station_latest_*` tables, 5 GHz survey slot reservation, real ICMP MTU / DNS rebinding / UDP-123 diagnostics, and `apple_ms` + probe `rssi`.
+- Fleet Overview grid (`/api/fleet`), automated Discord/Telegram/Generic webhook alerts, channel recommendations with 2.4 GHz ↔ Zigbee/Thread overlap warnings, BSSID/channel roaming markers, 30d/90d BLE sensor rollups (`daily_sensor_summaries`), full remote config parity, and device health telemetry.
 
 ## License
 

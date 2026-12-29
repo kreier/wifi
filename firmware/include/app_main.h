@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <algorithm>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include "board_pins.h"
 #include "app_state.h"
 #include "led_controller.h"
@@ -28,6 +29,23 @@ RTC_DATA_ATTR static uint64_t s_rtcLastOtaCheckEpoch = 0;
 RTC_DATA_ATTR static uint64_t s_rtcLastActiveBleEpoch = 0;
 RTC_DATA_ATTR static uint8_t  s_rtcBlePassive10mCount = 0;
 RTC_DATA_ATTR static uint32_t s_rtcBatteryCycleCount = 0;
+RTC_DATA_ATTR static uint32_t s_rtcBootCount = 0;
+
+static inline const char* resetReasonToString(esp_reset_reason_t r) {
+    switch (r) {
+        case ESP_RST_POWERON:   return "POWERON";
+        case ESP_RST_EXT:       return "EXTERNAL";
+        case ESP_RST_SW:        return "SW_RESET";
+        case ESP_RST_PANIC:     return "PANIC";
+        case ESP_RST_INT_WDT:   return "INT_WDT";
+        case ESP_RST_TASK_WDT:  return "TASK_WDT";
+        case ESP_RST_WDT:       return "WDT";
+        case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+        case ESP_RST_BROWNOUT:  return "BROWNOUT";
+        case ESP_RST_SDIO:      return "SDIO";
+        default:                return "UNKNOWN";
+    }
+}
 
 class AppMain {
 public:
@@ -49,6 +67,8 @@ public:
         SpoolManager::begin();
 
         _configMgr.loadConfig(_config);
+        _bootResetReason = resetReasonToString(esp_reset_reason());
+        s_rtcBootCount++;
 
         // Configure LED pin from saved hardware profile
         applyLedProfile();
@@ -57,6 +77,8 @@ public:
 
         Serial.println(F("\n========================================"));
         Serial.printf(" kreier/wifi Unified Firmware v%s (%s)\n", FIRMWARE_VERSION, _config.hw.board_name);
+        Serial.printf(" Boot #%u | Reset Reason: %s | Region: %s\n",
+                      (unsigned)s_rtcBootCount, _bootResetReason.c_str(), _config.country_code);
         Serial.printf(" Target LED: GPIO %d (RGB: %d) | Battery Pin: GPIO %d\n",
                       _config.hw.status_led_pin, _config.hw.rgb_led_pin, _config.hw.battery_pin);
         Serial.printf(" Power Mode: %s\n", powerModeName(_config.power_mode));
@@ -155,9 +177,10 @@ public:
         std::vector<ChannelUtilizationItem> chanResults;
         if (shouldScanChannels) {
             bool bootPressed = false;
-            uint32_t dwellMs = onBattery ? 800 : 2000;
+            uint32_t defaultDwell = onBattery ? 800 : 2000;
+            uint32_t dwellMs = (_config.dwell_ms_2g > 0) ? _config.dwell_ms_2g : defaultDwell;
             _led.setColor(0, 30, 36);
-            chanResults = ChannelAnalyzer::measureChannels(dwellMs, &_led, &bootPressed);
+            chanResults = ChannelAnalyzer::measureChannels(dwellMs, &_led, &bootPressed, _config.country_code, _config.dwell_ms_5g);
             if (bootPressed) {
                 Serial.println(F("[Main] BOOT button pressed during channel scan! Launching setup portal..."));
                 openSetupPortal(60);
@@ -174,7 +197,7 @@ public:
         _led.setSolid(true);
         uint32_t scanDurationMs = 0;
         {
-            std::vector<SurveyItem> scanResults = WifiScanner::performScan(scanDurationMs);
+            std::vector<SurveyItem> scanResults = WifiScanner::performScan(scanDurationMs, _config.country_code);
             _led.setOff();
             _ramScanDurationMs = scanDurationMs; // Record single scan duration (not cumulative sum across subcycles)
             accumulateSurvey(scanResults);
@@ -241,15 +264,18 @@ public:
             }
         }
 
+        // Only treat backup AP as visible when backup failover is explicitly enabled & configured
         bool backupApVisible = false;
-        for (const auto &item : _ramSurvey) {
-            if (item.ssid == "S24" || (_config.backup_enabled && strlen(_config.backup_ssid) > 0 && item.ssid == _config.backup_ssid)) {
-                backupApVisible = true;
-                break;
+        if (_config.backup_enabled && strlen(_config.backup_ssid) > 0) {
+            for (const auto &item : _ramSurvey) {
+                if (item.ssid == _config.backup_ssid) {
+                    backupApVisible = true;
+                    break;
+                }
             }
-        }
-        if (backupApVisible) {
-            Serial.println(F("[Main] Backup AP detected in 10-minute Wi-Fi scan."));
+            if (backupApVisible) {
+                Serial.printf("[Main] Configured backup AP '%s' detected in Wi-Fi scan.\n", _config.backup_ssid);
+            }
         }
 
         // Check NTP time synchronization if needed
@@ -262,9 +288,7 @@ public:
                 }
             }
             if (!ntpConnected && backupApVisible) {
-                const char *bSsid = (_config.backup_enabled && strlen(_config.backup_ssid) > 0) ? _config.backup_ssid : "S24";
-                const char *bPass = (_config.backup_enabled && strlen(_config.backup_pass) > 0) ? _config.backup_pass : "12345678";
-                if (connectWifiSpecific(bSsid, bPass, 15000)) {
+                if (connectWifiSpecific(_config.backup_ssid, _config.backup_pass, 15000)) {
                     ntpConnected = true;
                 }
             }
@@ -321,6 +345,12 @@ public:
         cycle.scan_duration_ms = _ramScanDurationMs;
         cycle.battery_mv = batteryMv;
         cycle.board_type = _config.hw.board_name;
+        cycle.reset_reason = _bootResetReason;
+        cycle.boot_count = s_rtcBootCount;
+        cycle.free_heap = ESP.getFreeHeap();
+        cycle.max_alloc_heap = ESP.getMaxAllocHeap();
+        cycle.spool_pending = SpoolManager::getRecordCount();
+        cycle.country_code = _config.country_code;
         cycle.measurements = std::move(measurements);
         cycle.survey = std::move(_ramSurvey);
         cycle.has_diagnostics = !dailyDiags.empty();
@@ -390,17 +420,17 @@ public:
         // Release RAM accumulators BEFORE opening TLS connections to maximize contiguous heap
         clearRamAccumulators();
 
-        // Upload Attempt every 10 minutes if 1) shows monitored networks or backup "S24"
+        // Upload Attempt every 10 minutes if monitored networks or configured backup AP visible
         bool uploadCandidate = (!visibleMonitoredIndices.empty() || backupApVisible);
         bool uploadSuccess = false;
+        bool needRestartAfterBtRelease = false;
         if (uploadCandidate) {
-            uploadSuccess = processCycleUploadAndOta(cycle, currentEpoch, visibleMonitoredIndices, backupApVisible);
+            uploadSuccess = processCycleUploadAndOta(cycle, currentEpoch, visibleMonitoredIndices, backupApVisible, needRestartAfterBtRelease);
         } else {
-            Serial.println(F("[Main] No monitored networks or backup 'S24' visible; skipping Wi-Fi connect to preserve battery."));
+            Serial.println(F("[Main] No monitored networks or backup AP visible; skipping Wi-Fi connect to preserve battery."));
         }
 
-        // Flash persistence ONLY if upload is impossible and at 30-minute boundary
-        // Both battery powered and permanently powered only need 30-min average values in the 18-day ring buffer
+        // Flash persistence ONLY if upload failed/impossible and at 30-minute boundary (BEFORE any BT-release restart!)
         if (!uploadSuccess) {
             if (is30mBoundary) {
                 Serial.println(F("[Main] Offline / Upload not possible: Persisting 30-min consolidated history slot to flash ring buffer."));
@@ -432,9 +462,18 @@ public:
         }
 
         if (_config.power_mode == POWER_DEEP_SLEEP_30M) {
+            // Deep Sleep already resets RAM and BT controller on wake — never restart before sleeping!
             enterDeepSleep(sleepMs);
-        } else if (enterLightSleep(sleepMs, onBattery && _config.light_sleep_enabled)) {
-            handleBootWakePortal();
+        } else {
+            bool wokeByBoot = enterLightSleep(sleepMs, onBattery && _config.light_sleep_enabled);
+            if (wokeByBoot) {
+                handleBootWakePortal();
+            } else if (needRestartAfterBtRelease) {
+                // Only restart to restore BT controller memory AFTER the scheduled sleep window completes
+                Serial.println(F("[Main] Restarting after sleep window to restore Bluetooth controller memory..."));
+                delay(150);
+                ESP.restart();
+            }
         }
     }
 
@@ -632,9 +671,10 @@ private:
 
     bool processCycleUploadAndOta(CycleTelemetry &cycle, uint64_t currentEpoch,
                                   const std::vector<uint8_t> &visibleMonitoredIndices,
-                                  bool backupApVisible) {
+                                  bool backupApVisible, bool &outBtMemReleased) {
         bool uploadSuccess = false;
         bool btMemReleased = false;
+        outBtMemReleased = false;
 
         // Lambda to execute upload and OTA check once connected to an AP
         auto doUpload = [&](const char *apName) -> bool {
@@ -682,11 +722,13 @@ private:
                 ok = tryUploadCore();
             }
 
+            bool chanOk = true;
+            bool btOk = true;
             if (ok && usedSplitCore) {
                 releaseVector(cycle.measurements);
                 if (cycle.has_channel_utilization && !cycle.channel_utilization.empty()) {
                     String chanPayload = serializeCycleJson(cycle, false, false, false, false, true, false);
-                    ApiClient::uploadTelemetry(_config.worker_url, token, chanPayload);
+                    chanOk = ApiClient::uploadTelemetry(_config.worker_url, token, chanPayload);
                     releaseVector(cycle.channel_utilization);
                 }
                 if (cycle.has_bluetooth) {
@@ -701,15 +743,15 @@ private:
                         cycle.bluetooth.ble_devices.resize(25);
                     }
                     String btPayload = serializeCycleJson(cycle, false, false, false, false, false, true);
-                    ApiClient::uploadTelemetry(_config.worker_url, token, btPayload);
+                    btOk = ApiClient::uploadTelemetry(_config.worker_url, token, btPayload);
                     releaseVector(cycle.bluetooth.ble_devices);
                     releaseVector(cycle.bluetooth.classic_devices);
                 }
             }
 
-            auto uploadPart = [&](bool sur, bool diag, bool rad) {
+            auto uploadPart = [&](bool sur, bool diag, bool rad) -> bool {
                 String p = serializeCycleJson(cycle, false, sur, diag, rad);
-                ApiClient::uploadTelemetry(_config.worker_url, token, p);
+                return ApiClient::uploadTelemetry(_config.worker_url, token, p);
             };
             if (ok) {
                 releaseVector(cycle.measurements);
@@ -717,14 +759,34 @@ private:
                 releaseVector(cycle.bluetooth.ble_devices);
                 releaseVector(cycle.bluetooth.classic_devices);
 
-                ChannelHistory::instance().markSlotTransmitted(currentEpoch);
+                // Only mark ChannelHistory slot transmitted if channel & BT uploads succeeded
+                if (chanOk && btOk) {
+                    ChannelHistory::instance().markSlotTransmitted(cycle.timestamp > 1700000000 ? cycle.timestamp : currentEpoch);
+                } else {
+                    Serial.printf("[Main] Partial split upload (chanOk=%d, btOk=%d); retaining slot in ChannelHistory.\n",
+                                  chanOk ? 1 : 0, btOk ? 1 : 0);
+                }
                 if (!cycle.survey.empty()) {
                     if ((!psramFound() || ESP.getMaxAllocHeap() < 49152) && cycle.survey.size() > 30) {
-                        std::sort(cycle.survey.begin(), cycle.survey.end(),
-                                  [](const SurveyItem &a, const SurveyItem &b) {
-                                      return a.rssi > b.rssi;
-                                  });
-                        cycle.survey.resize(30);
+                        // Reserve up to 12 slots for 5 GHz APs so dense 2.4 GHz APs never evict weaker 5 GHz APs
+                        std::vector<SurveyItem> s2g, s5g;
+                        for (auto &it : cycle.survey) {
+                            if (it.channel > 14) s5g.push_back(std::move(it));
+                            else s2g.push_back(std::move(it));
+                        }
+                        auto byRssiDesc = [](const SurveyItem &a, const SurveyItem &b) { return a.rssi > b.rssi; };
+                        std::sort(s2g.begin(), s2g.end(), byRssiDesc);
+                        std::sort(s5g.begin(), s5g.end(), byRssiDesc);
+                        size_t keep5 = std::min((size_t)12, s5g.size());
+                        size_t keep2 = std::min((size_t)30 - keep5, s2g.size());
+                        if (keep5 + keep2 < 30 && s5g.size() > keep5) {
+                            keep5 = std::min(s5g.size(), (size_t)30 - keep2);
+                        }
+                        std::vector<SurveyItem> merged;
+                        merged.reserve(keep2 + keep5);
+                        for (size_t i = 0; i < keep2; i++) merged.push_back(std::move(s2g[i]));
+                        for (size_t i = 0; i < keep5; i++) merged.push_back(std::move(s5g[i]));
+                        cycle.survey = std::move(merged);
                     }
                     uploadPart(true, false, false);
                     releaseVector(cycle.survey);
@@ -827,6 +889,9 @@ private:
                     _ntp.syncTime();
                     cycle.timestamp = _ntp.getCurrentEpoch();
                 }
+                if (cycle.matter_mdns.empty()) {
+                    cycle.matter_mdns = MatterMdnsProbe::discover(350);
+                }
 
                 uploadSuccess = doUpload(_config.backup_ssid);
                 WiFi.disconnect(true);
@@ -835,11 +900,14 @@ private:
             }
         }
 
-        // 3. Fallback: If no visible networks succeeded and backup AP was not visible, attempt blind connect to configured networks (e.g. hidden SSID)
+        // 3. Fallback: If no visible networks succeeded and backup AP was not visible, attempt blind connect fallback (e.g. hidden SSID)
         if (!uploadSuccess && visibleMonitoredIndices.empty() && _config.network_count > 0 && !backupApVisible) {
             Serial.println(F("[Main] No visible networks detected; attempting blind connect fallback..."));
             for (uint8_t i = 0; i < _config.network_count; i++) {
                 if (connectWifiSpecific(_config.networks[i].ssid, _config.networks[i].password, 10000)) {
+                    if (cycle.matter_mdns.empty()) {
+                        cycle.matter_mdns = MatterMdnsProbe::discover(350);
+                    }
                     uploadSuccess = doUpload(_config.networks[i].ssid);
                     WiFi.disconnect(true);
                     if (uploadSuccess) break;
@@ -847,11 +915,7 @@ private:
             }
         }
 
-        if (btMemReleased) {
-            Serial.println(F("[Main] Restarting to restore Bluetooth controller memory after TLS upload..."));
-            delay(200);
-            ESP.restart();
-        }
+        outBtMemReleased = btMemReleased;
         return uploadSuccess;
     }
 
@@ -869,6 +933,12 @@ private:
         if (includeCore) {
             doc["is_canary"] = _config.is_canary;
             if (strlen(_config.station_desc) > 0) doc["description"] = _config.station_desc;
+            if (!cycle.reset_reason.isEmpty()) doc["reset_reason"] = cycle.reset_reason;
+            doc["boot_count"] = cycle.boot_count;
+            doc["free_heap"] = cycle.free_heap;
+            doc["max_alloc_heap"] = cycle.max_alloc_heap;
+            doc["spool_pending"] = cycle.spool_pending;
+            doc["country_code"] = cycle.country_code;
         }
 
         if (includeCore && !cycle.measurements.empty()) {
@@ -878,6 +948,7 @@ private:
                 o["ssid"] = net.ssid;
                 o["bssid"] = net.bssid;
                 o["channel"] = net.channel;
+                if (net.rssi < 0) o["rssi"] = net.rssi;
                 o["assoc_ms"] = net.assoc_ms;
                 o["dhcp_ms"] = net.dhcp_ms;
                 o["gateway_ms"] = net.gateway_ms;
@@ -891,6 +962,7 @@ private:
                 lat["microsoft"] = net.microsoft_ms;
                 lat["facebook"] = net.facebook_ms;
                 lat["netflix"] = net.netflix_ms;
+                lat["apple"] = net.apple_ms;
 
                 o["status"] = net.status;
             }
@@ -1221,7 +1293,7 @@ private:
         esp_sleep_pd_config(ESP_PD_DOMAIN_CPU, ESP_PD_OPTION_ON);
 #endif
 
-#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6)
+#if defined(CONFIG_IDF_TARGET_ESP32C3) || defined(TARGET_C3_SUPERMINI) || defined(CONFIG_IDF_TARGET_ESP32C5) || defined(TARGET_ESP32C5) || defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6)
         gpio_wakeup_enable((gpio_num_t)BOOT_BUTTON_PIN, GPIO_INTR_LOW_LEVEL);
         esp_sleep_enable_gpio_wakeup();
 #else
@@ -1321,6 +1393,7 @@ private:
     // Power-aware measurement matrix state & RAM accumulators
     bool _configDirtyToReport = false;
     bool _isFirstBootCycle = true;
+    String _bootResetReason = "UNKNOWN";
     uint8_t  _usbSubcycle = 0;
     uint32_t _powered10mCount = 0;
     std::vector<SurveyItem> _ramSurvey;

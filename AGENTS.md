@@ -85,16 +85,20 @@ kreier/wifi/
     ├── package.json               # Cloudflare Worker dependencies and scripts
     ├── tsconfig.json              # TypeScript compiler configuration
     ├── wrangler.toml              # Cloudflare Worker, D1 bindings, env vars & crons
-    ├── migrations/                # D1 SQL migrations (0001 through 0010)
+    ├── migrations/                # D1 SQL migrations (0001 through 0018)
     └── src/
         ├── index.ts               # Worker router: routes requests to API, OTA, or Frontend
-        ├── api.ts                 # REST API endpoints (/api/stations, /api/station/:id)
-        ├── cron.ts                # Scheduled daily maintenance (00:15 UTC): rollups & pruning
+        ├── admin.ts               # Admin auth, fleet management, alerts & config APIs
+        ├── alerts.ts              # Webhook alerting (Discord / Telegram / Generic JSON)
+        ├── api.ts                 # REST API endpoints (/api/fleet, /api/stations, /api/station/:id, /api/export)
+        ├── cron.ts                # Scheduled maintenance: daily rollups/pruning + 15m offline alerts
+        ├── crypto.ts              # AES-256-GCM remote config, optional CONFIG_KEK wrap & timingSafeEqual
         ├── db.ts                  # D1 Database client wrapper and SQL query engine
         ├── frontend.ts            # Single-source HTML/CSS/JS dashboard generator
-        ├── ota.ts                 # OTA version evaluation and binary streaming proxy
+        ├── ota.ts                 # OTA SemVer 2.0.0 evaluation, SHA-256 lookup & binary streaming proxy
         ├── register.ts            # One-time bootstrap registration & token generation
-        ├── telemetry.ts           # Telemetry ingestion, deduplication, and cache invalidation
+        ├── station_config.ts      # Encrypted device config pull/report endpoints
+        ├── telemetry.ts           # Telemetry ingestion, monotonicity, cache patch & async alerts
         └── types.ts               # TypeScript interfaces for API, D1, and ESP32 telemetry
 ```
 
@@ -238,7 +242,11 @@ npx wrangler deploy --keep-vars
 | `/api/admin/overview` | `GET` | Bearer | Returns D1 database sizing, row counts, fleet span, station stats, and yearly activity (`?year=YYYY&station_id=ID`) |
 | `/api/admin/station/update` | `POST` | Bearer | Modifies station description, toggles Canary OTA track, or pins explicit target version |
 | `/api/admin/station/delete` | `POST` | Bearer | Removes station registration with optional cascade purge (`purge_data: boolean`) |
-| `/api/admin/data/delete` | `POST` | Bearer | Timeframe-based raw telemetry cleanup across `measurements`, `station_discovered_aps` (using `last_seen`), `station_bluetooth_summary`, `station_channel_utilization`, and `station_battery_history`. Preserves daily rollups. |
+| `/api/admin/data/delete` | `POST` | Bearer | Timeframe-based raw telemetry cleanup across `measurements`, `station_bluetooth_summary`, `station_channel_scans`, `station_battery_history`, `station_ble_sensor_readings`, `station_802154_scans`, and `station_latest_scan.discovered_aps_json` (optional `include_diagnostics_history`). Preserves daily rollups. |
+| `/api/admin/alerts/config` | `GET`/`POST` | Bearer | Read (masked webhook URL) or update alerting thresholds & webhook settings |
+| `/api/admin/alerts/test` | `POST` | Bearer | Sends a test webhook notification |
+| `/api/admin/alerts/history` | `GET` | Bearer | Lists recent alert trigger/recovery states |
+| `/api/station/:id/target-version` | `POST` | Bearer | Protected per-station OTA target override (`https://` `ota_url` validation) |
 
 ---
 
@@ -282,6 +290,14 @@ To avoid style collisions between the two distinct heatmap components:
 ### Environmental BLE Sensor Selection & Comparison
 - The `#bleSensorsSection` renders clickable cards with color-coded selection indicators matching `BLE_SENSOR_COLORS` (rename button uses `event.stopPropagation()`).
 - Mode controls: **`Single`** (dual-axis Temperature °C + Humidity % for one selected sensor) and **`Compare`** (multi-sensor overlay on a shared Y-axis for `temp_c`, `humidity`, or `battery`, with `All` / `Clear` actions).
-- Uses an equidistant linear timestamp X-axis (`min: cutoffSec`, `max: nowSec`) with `spanGaps: false` and explicit `null` gap markers when consecutive readings exceed 90 minutes.
+- Timeframe controls include `24h`, `48h`, `7d` (raw `station_ble_sensor_readings`), plus `30d` and `90d` (long-term `daily_sensor_summaries` rollups via `type=sensor_daily`).
+- Uses an equidistant linear timestamp X-axis (`min: cutoffSec`, `max: nowSec`) with `spanGaps: false` and explicit `null` gap markers (`> 90 min` raw, `> 48h` daily).
 - State persists in `localStorage` via `wifi_ble_sensor_mode`, `wifi_ble_sensor_metric`, and `wifi_ble_sensor_selected_<stationId>`.
+
+### v1.4.0 Security & Fleet Operations Reference
+- **Fail-Closed Secrets**: `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `MASTER_PHRASE` must be set via `wrangler secret put` (never committed in `wrangler.toml`); `MONITOR_SECRET` is required for `monitor-worker` mutations. Optional `CONFIG_KEK` wraps encrypted Wi-Fi configs at rest in D1.
+- **CA-Pinned TLS & SHA-256 OTA**: Firmware uses `firmware/include/trusted_ca.h` instead of `client.setInsecure()`, and `ota_manager.h` stream-verifies SHA-256 digests from `/api/ota` before activating a new OTA partition.
+- **Monotonic Latest Snapshots & Ring Buffer v3**: All `station_latest_*` upserts guard with `WHERE excluded.timestamp >= <table>.timestamp`, and `SpoolManager` uses circular v3 records with bounds checks and verified XOR checksums.
+- **Current Table Names**: Discovered APs live in `station_latest_scan.discovered_aps_json`, discovered 802.15.4 nodes live in `station_latest_802154.discovered_nodes_json`, and channel scans live in `station_channel_scans` (Migration `0017`). Migration `0018` adds `daily_sensor_summaries`, `alert_config`, `alert_state`, `admin_login_attempts`, `measurements.rssi`, and station health telemetry columns.
+- **Porting Guide for `flynn0/T18`**: See [docs/v1.4.0-reference.md](docs/v1.4.0-reference.md) and [ADR 0007](docs/adr/0007-v140-security-reliability-and-fleet-features.md).
 ```

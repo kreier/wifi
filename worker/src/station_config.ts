@@ -1,6 +1,6 @@
 import { Env, EncryptedConfigEnvelope } from "./types";
 import { Database } from "./db";
-import { decryptStationConfig } from "./crypto";
+import { decryptStationConfig, wrapConfigForStorage, unwrapConfigFromStorage } from "./crypto";
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -33,7 +33,14 @@ export async function handleStationConfig(request: Request, env: Env): Promise<R
   if (request.method === "GET") {
     if (station.pending_config_enc) {
       try {
-        const envelope = JSON.parse(station.pending_config_enc) as EncryptedConfigEnvelope;
+        const wireJson = await unwrapConfigFromStorage(station.pending_config_enc, env.CONFIG_KEK);
+        if (!wireJson) {
+          return jsonResponse({
+            has_pending: false,
+            config_version: station.config_version || 0
+          });
+        }
+        const envelope = JSON.parse(wireJson) as EncryptedConfigEnvelope;
         return jsonResponse({
           has_pending: true,
           config_version: station.config_version || 1,
@@ -74,13 +81,14 @@ export async function handleStationConfig(request: Request, env: Env): Promise<R
       return jsonResponse({ error: "Failed to decrypt or verify encrypted_config" }, 400);
     }
 
-    const envelopeJson = JSON.stringify(body.encrypted_config);
+    const wireEnvelopeJson = JSON.stringify(body.encrypted_config);
+    const storedEnvelopeJson = await wrapConfigForStorage(wireEnvelopeJson, env.CONFIG_KEK);
     const clearIfVersion =
       body.action === "ack"
         ? (typeof body.config_version === "number" ? body.config_version : (station.config_version || 0))
         : undefined;
 
-    await db.saveReportedStationConfig(station.station_id, envelopeJson, clearIfVersion);
+    await db.saveReportedStationConfig(station.station_id, storedEnvelopeJson, clearIfVersion);
 
     return jsonResponse({
       success: true,

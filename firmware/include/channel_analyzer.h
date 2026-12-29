@@ -98,26 +98,32 @@ static void IRAM_ATTR promiscuousRxCallback(void* buf, wifi_promiscuous_pkt_type
     uint32_t frame_airtime_us = 32 + (uint32_t)((frame_len * 8000ULL) / rate_kbps) + 40;
     s_chanWork.total_airtime_us += frame_airtime_us;
 
-    // 4. Unique Transmitters: TA / SA extracted from bytes 10..15 in 802.11 MAC header
+    // 4. Unique Transmitters: TA / SA with compact 64-slot open-addressing hash table (O(1) inside ISR)
     if (frame_len >= 16) {
-        const uint8_t *payload = pkt->payload;
-        const uint8_t *ta = payload + 10;
+        const uint8_t *ta = pkt->payload + 10;
+        uint8_t h = (uint8_t)((ta[0] * 31u + ta[3] * 17u + ta[4] * 13u + ta[5] * 7u) & 0x7Fu);
         bool found = false;
         uint16_t count = s_chanWork.unique_mac_count;
-        for (uint16_t i = 0; i < count; i++) {
-            if (s_chanWork.seen_macs[i][0] == ta[0] &&
-                s_chanWork.seen_macs[i][1] == ta[1] &&
-                s_chanWork.seen_macs[i][2] == ta[2] &&
-                s_chanWork.seen_macs[i][3] == ta[3] &&
-                s_chanWork.seen_macs[i][4] == ta[4] &&
-                s_chanWork.seen_macs[i][5] == ta[5]) {
+        uint8_t probeIdx = h;
+        for (uint8_t step = 0; step < 8 && step < 128; step++) {
+            uint8_t idx = (uint8_t)((h + step) & 0x7Fu);
+            const uint8_t *slot = s_chanWork.seen_macs[idx];
+            if (slot[0] == 0 && slot[1] == 0 && slot[2] == 0 && slot[3] == 0 && slot[4] == 0 && slot[5] == 0) {
+                probeIdx = idx;
+                break;
+            }
+            if (memcmp(slot, ta, 6) == 0) {
                 found = true;
                 break;
             }
+            probeIdx = idx;
         }
         if (!found && count < 128) {
-            memcpy(s_chanWork.seen_macs[count], ta, 6);
-            s_chanWork.unique_mac_count++;
+            const uint8_t *dst = s_chanWork.seen_macs[probeIdx];
+            if (dst[0] == 0 && dst[1] == 0 && dst[2] == 0 && dst[3] == 0 && dst[4] == 0 && dst[5] == 0) {
+                memcpy(s_chanWork.seen_macs[probeIdx], ta, 6);
+                s_chanWork.unique_mac_count++;
+            }
         }
     }
 
@@ -131,11 +137,21 @@ public:
     static std::vector<ChannelUtilizationItem> measureChannels(
         uint32_t dwellMsPerChannel = 2000,
         LedController *led = nullptr,
-        bool *bootPressed = nullptr
+        bool *bootPressed = nullptr,
+        const char *countryCode = "VN",
+        uint16_t customDwell5gMs = 0
     ) {
         std::vector<ChannelUtilizationItem> results;
 
         static const uint8_t CHANNELS_2G[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+        char cc[3] = { 'V', 'N', '\0' };
+        if (countryCode && strlen(countryCode) == 2) {
+            cc[0] = (char)toupper((unsigned char)countryCode[0]);
+            cc[1] = (char)toupper((unsigned char)countryCode[1]);
+        }
+        const bool isUsCa = (cc[0] == 'U' && cc[1] == 'S') || (cc[0] == 'C' && cc[1] == 'A');
+        const uint8_t count2g = isUsCa ? 11 : 13;
+
 #if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
         static const uint8_t CHANNELS_5G[] = {
             36, 40, 44, 48,
@@ -143,12 +159,13 @@ public:
             100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144,
             149, 153, 157, 161, 165
         };
-        const size_t totalChans = sizeof(CHANNELS_2G) + sizeof(CHANNELS_5G);
-        Serial.printf("[ChannelAnalyzer] Starting %u-channel dual-band (2.4 + 5 GHz) promiscuous congestion survey...\n",
-                      (unsigned)totalChans);
+        const size_t totalChans = count2g + sizeof(CHANNELS_5G);
+        Serial.printf("[ChannelAnalyzer] Starting %u-channel dual-band (2.4 + 5 GHz, region %s) survey...\n",
+                      (unsigned)totalChans, cc);
 #else
-        const size_t totalChans = sizeof(CHANNELS_2G);
-        Serial.println(F("[ChannelAnalyzer] Starting 13-channel promiscuous congestion survey..."));
+        const size_t totalChans = count2g;
+        Serial.printf("[ChannelAnalyzer] Starting %u-channel promiscuous congestion survey (region %s)...\n",
+                      (unsigned)totalChans, cc);
 #endif
 
         if (bootPressed) *bootPressed = false;
@@ -159,14 +176,14 @@ public:
         WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
 #endif
         // Must reside in RAM (not static const in flash): ESP32-C5 wifi_set_country() mutates fields in-place
-        wifi_country_t vnCountry = {
-            .cc = "VN",
+        wifi_country_t countryCfg = {
+            .cc = { cc[0], cc[1], '\0' },
             .schan = 1,
-            .nchan = 13,
+            .nchan = (uint8_t)(cc[0] == 'J' && cc[1] == 'P' ? 14 : count2g),
             .max_tx_power = 20,
             .policy = WIFI_COUNTRY_POLICY_MANUAL
         };
-        esp_wifi_set_country(&vnCountry);
+        esp_wifi_set_country(&countryCfg);
         WiFi.disconnect();
         delay(50);
 
@@ -181,12 +198,13 @@ public:
 
         for (size_t idx = 0; idx < totalChans; idx++) {
 #if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
-            uint8_t ch = (idx < sizeof(CHANNELS_2G)) ? CHANNELS_2G[idx] : CHANNELS_5G[idx - sizeof(CHANNELS_2G)];
-            // 5 GHz has 25 channels: use compact dwell (at least 350ms, ~3.5 beacons) to fit inside 2-min cycle
-            uint32_t chDwellMs = (ch > 14) ? ((dwellMsPerChannel / 3 >= 350) ? (dwellMsPerChannel / 3) : 350) : dwellMsPerChannel;
+            uint8_t ch = (idx < count2g) ? CHANNELS_2G[idx] : CHANNELS_5G[idx - count2g];
+            uint32_t default5g = (dwellMsPerChannel / 3 >= 350) ? (dwellMsPerChannel / 3) : 350;
+            uint32_t chDwellMs = (ch > 14) ? (customDwell5gMs > 0 ? customDwell5gMs : default5g) : dwellMsPerChannel;
 #else
             uint8_t ch = CHANNELS_2G[idx];
             uint32_t chDwellMs = dwellMsPerChannel;
+            (void)customDwell5gMs;
 #endif
 
             // Switch to target channel (skip disallowed regulatory channels cleanly)
@@ -208,6 +226,7 @@ public:
             s_chanWork.rssi_bins[3] = 0;
             s_chanWork.total_airtime_us = 0;
             s_chanWork.unique_mac_count = 0;
+            memset(s_chanWork.seen_macs, 0, sizeof(s_chanWork.seen_macs));
             portEXIT_CRITICAL(&s_chanWork.mux);
 
             // Dwell for specified duration, polling BOOT button

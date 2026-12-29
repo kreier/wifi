@@ -8,6 +8,7 @@
 #include "app_state.h"
 #include "app_config.h"
 #include "config_crypto.h"
+#include "trusted_ca.h"
 
 struct TelemetryResponseFlags {
     bool config_changed = false;
@@ -31,7 +32,7 @@ public:
         Serial.printf("[API] Registering station '%s' at %s...\n", stationId.c_str(), endpoint.c_str());
 
         WiFiClientSecure client;
-        client.setInsecure(); // Cloudflare TLS validation without storing heavy root CA bundle
+        configureTlsClient(client, true); // Verify root CA once NTP clock is synced
 
         HTTPClient http;
         http.setTimeout(10000);
@@ -102,7 +103,7 @@ public:
                       endpoint.c_str(), (unsigned)jsonPayload.length());
 
         WiFiClientSecure client;
-        client.setInsecure();
+        configureTlsClient(client, true);
 
         HTTPClient http;
         http.setTimeout(15000);
@@ -149,7 +150,7 @@ public:
         Serial.println(F("[ConfigSync] Fetching encrypted station configuration from server..."));
 
         WiFiClientSecure client;
-        client.setInsecure();
+        configureTlsClient(client);
 
         HTTPClient http;
         http.setTimeout(12000);
@@ -232,6 +233,37 @@ public:
                 config.power_mode = (uint8_t)pm;
             }
         }
+        if (cfgDoc["powerbank_keepalive"].is<bool>()) {
+            config.powerbank_keepalive = cfgDoc["powerbank_keepalive"].as<bool>();
+        }
+        if (cfgDoc["light_sleep_enabled"].is<bool>()) {
+            config.light_sleep_enabled = cfgDoc["light_sleep_enabled"].as<bool>();
+        }
+        if (cfgDoc["backup_enabled"].is<bool>()) {
+            config.backup_enabled = cfgDoc["backup_enabled"].as<bool>();
+        }
+        if (cfgDoc["backup_ssid"].is<const char *>()) {
+            strlcpy(config.backup_ssid, cfgDoc["backup_ssid"] | "", sizeof(config.backup_ssid));
+        }
+        if (cfgDoc["backup_pass"].is<const char *>()) {
+            strlcpy(config.backup_pass, cfgDoc["backup_pass"] | "", sizeof(config.backup_pass));
+        }
+        if (cfgDoc["country_code"].is<const char *>()) {
+            String cc = String(cfgDoc["country_code"] | "VN");
+            cc.trim();
+            cc.toUpperCase();
+            if (cc.length() == 2) {
+                strlcpy(config.country_code, cc.c_str(), sizeof(config.country_code));
+            }
+        }
+        if (cfgDoc["dwell_ms_2g"].is<int>()) {
+            int dw2 = cfgDoc["dwell_ms_2g"].as<int>();
+            if (dw2 >= 0 && dw2 <= 5000) config.dwell_ms_2g = (uint16_t)dw2;
+        }
+        if (cfgDoc["dwell_ms_5g"].is<int>()) {
+            int dw5 = cfgDoc["dwell_ms_5g"].as<int>();
+            if (dw5 >= 0 && dw5 <= 3000) config.dwell_ms_5g = (uint16_t)dw5;
+        }
 
         configMgr.saveConfig(config);
         outAppliedVersion = cfgDoc["config_version"] | (respDoc["config_version"] | 1);
@@ -249,6 +281,14 @@ public:
         plainDoc["station_id"] = config.station_id;
         plainDoc["description"] = config.station_desc;
         plainDoc["power_mode"] = config.power_mode;
+        plainDoc["powerbank_keepalive"] = config.powerbank_keepalive;
+        plainDoc["light_sleep_enabled"] = config.light_sleep_enabled;
+        plainDoc["backup_enabled"] = config.backup_enabled;
+        plainDoc["backup_ssid"] = config.backup_ssid;
+        plainDoc["backup_pass"] = config.backup_pass;
+        plainDoc["country_code"] = config.country_code;
+        plainDoc["dwell_ms_2g"] = config.dwell_ms_2g;
+        plainDoc["dwell_ms_5g"] = config.dwell_ms_5g;
         JsonArray nets = plainDoc["networks"].to<JsonArray>();
         for (uint8_t i = 0; i < config.network_count && i < MAX_MONITORED_NETWORKS; i++) {
             if (strlen(config.networks[i].ssid) == 0) continue;
@@ -277,7 +317,7 @@ public:
         endpoint += "/api/station/config";
 
         WiFiClientSecure client;
-        client.setInsecure();
+        configureTlsClient(client);
 
         HTTPClient http;
         http.setTimeout(12000);

@@ -40,6 +40,8 @@ public:
 
         _clientConnected = false;
         _timeoutPaused = false;
+        _lastClientDisconnectMs = 0;
+        _lastLogSec = 0;
         _portalDone = false;
         _apStartTime = millis();
         _timeoutMs = timeoutSeconds * 1000;
@@ -54,31 +56,39 @@ public:
             _server.handleClient();
             _led.update();
 
-            // Check if BOOT button is clicked to skip setup portal immediately
             if (digitalRead(BOOT_BUTTON_PIN) == LOW && !_clientConnected) {
                 Serial.println(F("[Portal] BOOT button pressed. Skipping setup portal."));
                 break;
             }
 
-            // Check if any station connected to Soft-AP
             int stationNum = WiFi.softAPgetStationNum();
-            if (stationNum > 0 && !_clientConnected) {
-                _clientConnected = true;
-                _timeoutPaused = true;
-                _led.setSolid(true); // Switch to solid ON
-                Serial.printf("[Portal] Client connected! (%d active). Paused AP timeout.\n", stationNum);
+            if (stationNum > 0) {
+                if (!_clientConnected) {
+                    _clientConnected = true;
+                    _timeoutPaused = true;
+                    _lastClientDisconnectMs = 0;
+                    _led.setSolid(true);
+                    Serial.printf("[Portal] Client connected! (%d active). Paused AP timeout.\n", stationNum);
+                }
+            } else if (_clientConnected) {
+                // Client disconnected without saving — resume timeout after a 60s grace window
+                if (_lastClientDisconnectMs == 0) {
+                    _lastClientDisconnectMs = millis();
+                    _led.setBlinkRateHz(2.0f);
+                    Serial.println(F("[Portal] Client disconnected. Will exit AP mode in 60s if no client reconnects."));
+                } else if (millis() - _lastClientDisconnectMs >= 60000) {
+                    Serial.println(F("[Portal] No client reconnected within 60s. Exiting AP mode."));
+                    break;
+                }
             }
 
-            // Periodic countdown log in Serial
-            static uint32_t lastLogSec = 0;
             uint32_t elapsedSec = (millis() - _apStartTime) / 1000;
-            if (!_timeoutPaused && (elapsedSec != lastLogSec) && (elapsedSec > 0) && (elapsedSec % 10 == 0)) {
-                lastLogSec = elapsedSec;
+            if (!_timeoutPaused && (elapsedSec != _lastLogSec) && (elapsedSec > 0) && (elapsedSec % 10 == 0)) {
+                _lastLogSec = elapsedSec;
                 Serial.printf("[Portal] Waiting for setup client (%u/%u s remaining, press BOOT to skip)...\n",
                               (unsigned)(timeoutSeconds - elapsedSec), (unsigned)timeoutSeconds);
             }
 
-            // Check timeout if no client has connected yet
             if (!_timeoutPaused) {
                 if (millis() - _apStartTime >= _timeoutMs) {
                     Serial.println(F("[Portal] Timeout reached without client connection. Exiting AP mode."));
@@ -223,6 +233,19 @@ private:
         html += String(config.hw.board_name);
         html += F("'></div>");
 
+        html += F("<div class='field'><label for='cc'>Wi-Fi Regulatory Country Code</label>"
+                  "<select id='cc' name='cc'>");
+        const char *ccOpts[] = { "VN", "DE", "GB", "FR", "US", "CA", "JP", "AU", "SG" };
+        const char *ccLabels[] = {
+            "VN - Vietnam (Ch 1-13)", "DE - Germany/EU (Ch 1-13)", "GB - United Kingdom (Ch 1-13)",
+            "FR - France (Ch 1-13)", "US - United States (Ch 1-11)", "CA - Canada (Ch 1-11)",
+            "JP - Japan (Ch 1-14)", "AU - Australia (Ch 1-13)", "SG - Singapore (Ch 1-13)"
+        };
+        for (int i = 0; i < 9; i++) {
+            html += "<option value='" + String(ccOpts[i]) + "'" + String(strcmp(config.country_code, ccOpts[i]) == 0 ? " selected" : "") + ">" + String(ccLabels[i]) + "</option>";
+        }
+        html += F("</select></div>");
+
         // Power Management / Power Mode & Power Bank Keep-Alive
         html += F("<div class='section-title'>Power Management</div>");
         html += F("<div class='field'><label for='pwr_mode'>Power Mode</label>"
@@ -277,12 +300,12 @@ private:
 
         html += F("<div class='row'>"
                   "<div class='field'><label for='bkp_ssid'>Backup Hotspot SSID</label>"
-                  "<input type='text' id='bkp_ssid' name='bkp_ssid' maxlength='32' value='");
-        html += String(strlen(config.backup_ssid) > 0 ? config.backup_ssid : "S24");
+                  "<input type='text' id='bkp_ssid' name='bkp_ssid' maxlength='32' placeholder='Optional hotspot SSID' value='");
+        html += String(config.backup_ssid);
         html += F("'></div>"
                   "<div class='field'><label for='bkp_pass'>Backup Password</label><div class='pwd-wrap'>"
-                  "<input type='password' id='bkp_pass' name='bkp_pass' maxlength='64' value='");
-        html += String(strlen(config.backup_pass) > 0 ? config.backup_pass : "12345678");
+                  "<input type='password' id='bkp_pass' name='bkp_pass' maxlength='64' placeholder='Hotspot password' value='");
+        html += String(config.backup_pass);
         html += F("'><button type='button' class='toggle-btn' onclick='togglePwd(\"bkp_pass\")'>Show</button></div></div></div>");
 
         // Worker & Bootstrap Security
@@ -395,13 +418,21 @@ private:
         config.powerbank_keepalive = _server.hasArg("pb_alive");
         config.light_sleep_enabled = _server.hasArg("ls_en");
 
-        // Backup Internet Connection
+        // Regulatory region
+        if (_server.hasArg("cc")) {
+            String cc = _server.arg("cc");
+            cc.trim();
+            cc.toUpperCase();
+            if (cc.length() == 2) {
+                strlcpy(config.country_code, cc.c_str(), sizeof(config.country_code));
+            }
+        }
+
+        // Backup Internet Connection (no hardcoded default SSID/password)
         config.backup_enabled = _server.hasArg("bkp_en");
         String bkpSsid = _server.arg("bkp_ssid");
         String bkpPass = _server.arg("bkp_pass");
         bkpSsid.trim();
-        if (bkpSsid.length() == 0) bkpSsid = "S24";
-        if (bkpPass.length() == 0 && !_server.hasArg("bkp_pass")) bkpPass = "12345678";
         strlcpy(config.backup_ssid, bkpSsid.c_str(), sizeof(config.backup_ssid));
         strlcpy(config.backup_pass, bkpPass.c_str(), sizeof(config.backup_pass));
 
@@ -457,5 +488,7 @@ private:
     bool _portalDone;
     uint32_t _apStartTime;
     uint32_t _timeoutMs;
+    uint32_t _lastClientDisconnectMs = 0;
+    uint32_t _lastLogSec = 0;
     bool _timeoutPaused;
 };

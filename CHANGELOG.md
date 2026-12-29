@@ -6,12 +6,45 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > **Version Note:** The platform maintains synchronized semantic versioning across all components:
-> - **Firmware:** Embedded application (`v1.2.x`) for ESP32, ESP32-C3, ESP32-S3, ESP32-C5, and ESP32-C6
-> - **Web & Worker:** Cloudflare Worker edge backend and Web Dashboard (`v1.2.x`)
+> - **Firmware:** Embedded application (`v1.4.x`) for ESP32, ESP32-C3, ESP32-S3, ESP32-C5, and ESP32-C6
+> - **Web & Worker:** Cloudflare Worker edge backend and Web Dashboard (`v1.4.x`)
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [1.4.0] - 2026-12-29
+
+Full reference & porting guide for `flynn0/T18`: [docs/v1.4.0-reference.md](docs/v1.4.0-reference.md) and [ADR 0007](docs/adr/0007-v140-security-reliability-and-fleet-features.md).
+
+### Security
+- **Authenticated OTA Target Override (`ota.ts`, `index.ts`)**: Protected `POST /api/station/:id/target-version` with admin Bearer / `X-Admin-Token` authentication, `https://` URL validation, and cache invalidation.
+- **Removed Plaintext Credentials & Added Fail-Closed Auth (`wrangler.toml`, `admin.ts`, `register.ts`, `monitor-worker/src/index.ts`)**: Removed hardcoded `ADMIN_PASSWORD` from `wrangler.toml`; eliminated weak fallback secrets; added constant-time `timingSafeEqual` for `MASTER_PHRASE` and `MONITOR_SECRET`; added D1-backed IP login rate limiting (5 fails / 15m); failed closed (`503`/`401`) when required secrets are missing.
+- **Device Token Isolation & Optional `CONFIG_KEK` Wrapping (`db.ts`, `crypto.ts`, `station_config.ts`, `admin.ts`)**: Excluded `device_token`, `config_enc`, and `pending_config_enc` from `getStationStats()` and `listStations()`. Added optional `CONFIG_KEK` at-rest envelope wrapping in D1 while preserving ESP32 wire compatibility.
+- **Root CA TLS Verification & SHA-256 OTA Verification (`trusted_ca.h`, `api_client.h`, `ota_manager.h`, `ota.ts`)**: Replaced `client.setInsecure()` with an embedded root CA bundle covering Cloudflare Workers, Let's Encrypt, GitHub Releases, and GitHub Pages (~9.2 KB PROGMEM). `/api/ota` now attaches release `sha256` hashes from `checksums.txt`, and firmware stream-verifies SHA-256 before calling `Update.end(true)`.
+- **Path Traversal, CORS & CSV Injection (`ota.ts`, `index.ts`, `api.ts`)**: Validated OTA download filenames against strict regex, added `X-Admin-Token` to `OPTIONS` CORS preflight headers, and mitigated CSV formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) + quote escaping in `escapeCsvCell()`.
+
+### Fixed & Optimized
+- **Deferred BT-Release Restart (`app_main.h`)**: Fixed `btMemReleased` restarting before offline spool persistence and before Deep Sleep / Light Sleep (preventing data loss and reboot loops on ESP32-C5/low-heap boards).
+- **Timestamp Monotonicity Guards (`db.ts`)**: Added `WHERE excluded.timestamp >= <table>.timestamp` across `station_latest_measurements`, `station_latest_scan`, `station_latest_bluetooth`, `station_latest_ble_sensors`, and `station_latest_802154` so older backlog drains never overwrite fresh snapshots. Fixed stale non-zero Bluetooth counts.
+- **Cron Rollup & Cache Integrity (`cron.ts`, `api.ts`, `db.ts`)**: Prevented `cron.ts` from clobbering real-time `channel_max_airtime` (incl. 5 GHz) when a slot lacked channel scans; added `z154_max_pkts` rollup & cache patching; fixed `deleteOutlierItems()` to zero only `ble_max_unique` on the targeted 30-min slot; fixed `getYearlyActivity()` UTC boundaries; deduplicated retried `ble_sensor_history` and `discovered_154_nodes` packet counts; parallelized `getRecentBluetoothBundle()`.
+- **Offline Ring Buffer v3 (`spool_manager.h`)**: Fixed ring wrap-around data loss, added strict bounds checking, verified XOR checksums on read, expanded SSIDs to 32 bytes and latencies to `int32_t`, and preserved `rssi`, `gateway_ms`, DNS v4/v6, HTTP targets, and BLE 4/5/sensor counts.
+- **Removed Hardcoded Backup AP & Preserved 5 GHz Survey Capacity (`app_state.h`, `app_config.h`, `captive_portal.h`, `app_main.h`)**: Removed `"S24"`/`"12345678"` hardcoded defaults; reserved up to 12 of 30 survey slots for 5 GHz APs on low-heap boards; gated `markSlotTransmitted` on split-upload success using `cycle.timestamp`.
+- **Real Diagnostics & Probe Accuracy (`latency_prober.h`, `captive_portal.h`, `channel_analyzer.h`, `wifi_scanner.h`)**: Implemented real ICMP Echo MTU probes (`1472`/`1464`/`1392`), DNS rebinding test (`localtest.me`), random-TXID validated DNS AAAA queries, UDP 123 NTP egress probe, `ArduinoJson` escaping, HTTP 4xx/5xx filtering, `apple_ms` end-to-end, `rssi` at probe time, captive portal disconnect grace timeout, and hash-assisted ISR MAC deduplication.
+- **Admin Validation, SemVer 2.0.0 & Manifest Deduplication (`admin.ts`, `ota.ts`, `ota_manager.h`, `index.ts`)**: Validated all fields before mutating D1 in `station/update`, preserved omitted `description`, rejected unknown delete `mode`, fixed pre-release SemVer ordering (`canary.1 < canary.2 < canary.10`), and replaced duplicated manifest routes with data-driven `BUILD_SPECS`/`MANIFEST_ROUTES`.
+
+### Added
+- **Migration `0018_v140_health_alerts_and_rollups.sql`**: Added station health columns, `measurements.rssi`, `daily_sensor_summaries`, `alert_config`, `alert_state`, and `admin_login_attempts`.
+- **Automated Alerts & Webhooks (`worker/src/alerts.ts`, `admin.ts`, `frontend.ts`)**: Discord, Telegram, and Generic JSON webhooks with cooldown/recovery state; real-time triggers on `/data` + `*/15 * * * *` offline cron; Settings → **🔔 Alerts** tab with test button & state table.
+- **Fleet Overview Grid (`GET /api/fleet`, `#fleetModal`)**: Side-by-side status, firmware drift, battery, worst latency, peak 2.4/5 GHz airtime, sensor temp/humidity, heap, reset reason, and spool backlog.
+- **Device Health & Extended Remote Config**: Reports `reset_reason`, `boot_count`, `free_heap`, `max_alloc_heap`, `spool_pending`, and `country_code`; remote config now covers `powerbank_keepalive`, `light_sleep_enabled`, backup AP, ISO country code (`VN`/`DE`/`GB`/`FR`/`US`/`CA`/`JP`/`AU`/`SG`), and custom 2.4/5 GHz dwell times.
+- **BLE Sensor Long-Term Rollups & Multi-Dataset Export**: Nightly `daily_sensor_summaries` rollup with **`30d`/`90d`** UI toggles (`type=sensor_daily`); `/api/export` supports `measurements|sensors|channels|bluetooth`, `from`/`to`, `limit` (up to `10000`), CSV/JSON.
+- **Channel Recommendations & Overlap Warnings**: Recommends cleanest 2.4 GHz (1/6/11), 5 GHz Non-DFS, and Zigbee/Thread (15/20/25/26) channels and highlights 2.4 GHz Wi-Fi ↔ 802.15.4 overlap.
+- **BSSID / Channel Roaming Markers**: Vertical dashed markers and event summary strip on `trendChart` whenever an SSID switches BSSID or channel.
+- **CI, Tests & Automated Web Flasher Sync**: Added `.github/workflows/ci.yml` and `worker/tests/v140.test.mjs`; updated `build-release.yml` to upload all 5 architectures + `checksums.txt` to R2 and auto-sync `docs/firmware/*`, `docs/manifest*.json`, and `docs/version.json` on release tags.
+- **Note**: `docs/firmware/*.bin` will be rebuilt and synced automatically by GitHub Actions when the `v1.4.0` tag is pushed (PlatformIO was not installed in the authoring environment).
 
 ---
 

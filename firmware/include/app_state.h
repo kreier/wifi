@@ -33,8 +33,11 @@ struct AppConfig {
     bool light_sleep_enabled; // Enable hardware Light Sleep between cycles when on battery (default: true)
     uint8_t power_mode;       // PowerMode enum (0=Auto, 1=DeepSleep 30m, 2=LightSleep 10m, 3=AlwaysOn 2m)
     bool backup_enabled;      // Failover to backup hotspot if primary Wi-Fi has no internet
-    char backup_ssid[33];     // Backup SSID (default: "S24")
-    char backup_pass[65];     // Backup Password (default: "12345678")
+    char backup_ssid[33];     // Optional backup SSID (must be explicitly configured)
+    char backup_pass[65];     // Optional backup password
+    char country_code[4];     // Regulatory 2-letter ISO country code (default: "VN")
+    uint16_t dwell_ms_2g;     // Custom 2.4 GHz dwell ms (0 = auto: 2000 powered / 800 battery)
+    uint16_t dwell_ms_5g;     // Custom 5 GHz dwell ms (0 = auto: max(350, dwell_2g/3))
     HardwareProfile hw;
 
     AppConfig() {
@@ -50,8 +53,11 @@ struct AppConfig {
         light_sleep_enabled = true;
         power_mode = POWER_AUTO;
         backup_enabled = false;
-        strncpy(backup_ssid, "S24", sizeof(backup_ssid) - 1);
-        strncpy(backup_pass, "12345678", sizeof(backup_pass) - 1);
+        memset(backup_ssid, 0, sizeof(backup_ssid));
+        memset(backup_pass, 0, sizeof(backup_pass));
+        strncpy(country_code, "VN", sizeof(country_code) - 1);
+        dwell_ms_2g = 0;
+        dwell_ms_5g = 0;
     }
 };
 
@@ -70,6 +76,7 @@ struct NetworkMeasurement {
     String ssid;
     String bssid;
     uint8_t channel;
+    int16_t rssi;          // AP signal strength in dBm captured at probe time (0 if unavailable)
     int32_t assoc_ms;
     int32_t dhcp_ms;
     int32_t google_ms;
@@ -77,6 +84,7 @@ struct NetworkMeasurement {
     int32_t microsoft_ms;
     int32_t facebook_ms;
     int32_t netflix_ms;
+    int32_t apple_ms;
     int32_t gateway_ms;    // Local gateway RTT (TCP/ICMP)
     int32_t dns_ipv4_ms;   // DNS IPv4 (A) resolution time
     int32_t dns_ipv6_ms;   // DNS IPv6 (AAAA) resolution time (-1 on timeout/fail)
@@ -238,6 +246,12 @@ struct CycleTelemetry {
     uint32_t scan_duration_ms;
     uint16_t battery_mv;
     String board_type;
+    String reset_reason;
+    uint32_t boot_count;
+    uint32_t free_heap;
+    uint32_t max_alloc_heap;
+    uint32_t spool_pending;
+    String country_code;
     std::vector<NetworkMeasurement> measurements;
     std::vector<SurveyItem> survey;
     bool has_diagnostics;
@@ -254,6 +268,8 @@ struct CycleTelemetry {
 
     CycleTelemetry() :
         timestamp(0), scan_duration_ms(0), battery_mv(0), board_type("T18"),
+        reset_reason(""), boot_count(0), free_heap(0), max_alloc_heap(0), spool_pending(0),
+        country_code("VN"),
         has_diagnostics(false), has_channel_utilization(false),
         has_bluetooth(false)
 #if defined(CONFIG_IDF_TARGET_ESP32C6) || defined(TARGET_ESP32C6) || (defined(SOC_IEEE802154_SUPPORTED) && SOC_IEEE802154_SUPPORTED)

@@ -45,11 +45,26 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ab.length, bb.length);
+  let result = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i++) {
+    result |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return result === 0;
+}
+
 function isAuthorized(request: Request, env: Env): boolean {
-  if (!env.MONITOR_SECRET) return true;
+  // Fail closed: mutating endpoints require MONITOR_SECRET to be configured
+  const secret = env.MONITOR_SECRET?.trim();
+  if (!secret) return false;
   const auth = request.headers.get("Authorization") || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : new URL(request.url).searchParams.get("secret") || "";
-  return token === env.MONITOR_SECRET;
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (new URL(request.url).searchParams.get("secret") || "");
+  if (!token) return false;
+  return timingSafeEqual(token, secret);
 }
 
 async function fetchD1DailyMetrics(

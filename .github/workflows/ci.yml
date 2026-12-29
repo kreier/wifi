@@ -1,0 +1,37 @@
+name: CI Checks
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install & Check Worker Backend
+        working-directory: worker
+        run: |
+          npm ci
+          npm run build
+          npm run build:docs
+          npm test
+
+      - name: Verify Generated Docs Match frontend.ts
+        run: |
+          git diff --exit-code docs/index.html docs/404.html
+
+      - name: Install & Check Monitor Worker
+        working-directory: monitor-worker
+        run: |
+          npm ci
+          npm run build

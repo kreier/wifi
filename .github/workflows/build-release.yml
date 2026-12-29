@@ -171,21 +171,92 @@ jobs:
             release_assets/*.bin
             release_assets/checksums.txt
 
-      - name: Upload to Cloudflare R2 (Backup / Zero-Egress Primary)
+      - name: Upload to Cloudflare R2 (All Architectures + Checksums)
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           TAG="${{ steps.vars.outputs.tag }}"
-          BIN_FILE="release_assets/firmware-esp32-${TAG}.bin"
 
           if [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$CF_ACCOUNT_ID" ]; then
-            echo "[R2] Uploading firmware binary to Cloudflare R2 bucket 'wifi-ota'..."
+            echo "[R2] Uploading all release assets (ESP32, C3, S3, C5, C6 + checksums) to Cloudflare R2 bucket 'wifi-ota'..."
             pip install awscli
-            aws s3 cp "$BIN_FILE" "s3://wifi-ota/firmware-esp32-${TAG}.bin" \
-              --endpoint-url "https://${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
-            echo "[R2] Successfully uploaded to Cloudflare R2!"
+            for f in release_assets/*.bin; do
+              [ -f "$f" ] || continue
+              BASE=$(basename "$f")
+              aws s3 cp "$f" "s3://wifi-ota/${BASE}" \
+                --endpoint-url "https://${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            done
+            if [ -f release_assets/checksums.txt ]; then
+              aws s3 cp release_assets/checksums.txt "s3://wifi-ota/checksums-${TAG}.txt" \
+                --endpoint-url "https://${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+              aws s3 cp release_assets/checksums.txt "s3://wifi-ota/checksums.txt" \
+                --endpoint-url "https://${CF_ACCOUNT_ID}.r2.cloudflarestorage.com"
+            fi
+            echo "[R2] Successfully uploaded all assets to Cloudflare R2!"
           else
             echo "[R2] Notice: Cloudflare R2 secrets not configured in repository. GitHub Releases will serve as primary download source."
+          fi
+
+      - name: Sync Web Flasher Binaries & Manifests into docs/
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(steps.vars.outputs.tag, '-')
+        run: |
+          TAG="${{ steps.vars.outputs.tag }}"
+          VER="${TAG#v}"
+          mkdir -p docs/firmware
+          cp release_assets/firmware-esp32-${TAG}.bin docs/firmware/firmware.bin
+          cp release_assets/partitions-esp32-${TAG}.bin docs/firmware/partitions.bin
+          cp release_assets/bootloader-esp32-${TAG}.bin docs/firmware/bootloader.bin
+          cp release_assets/firmware-esp32-merged-${TAG}.bin docs/firmware/firmware-esp32-merged.bin
+
+          cp release_assets/firmware-esp32c3-${TAG}.bin docs/firmware/firmware-c3.bin
+          cp release_assets/partitions-esp32c3-${TAG}.bin docs/firmware/partitions-c3.bin
+          cp release_assets/bootloader-esp32c3-${TAG}.bin docs/firmware/bootloader-c3.bin
+          cp release_assets/firmware-esp32c3-merged-${TAG}.bin docs/firmware/firmware-esp32c3-merged.bin
+
+          cp release_assets/firmware-esp32s3-${TAG}.bin docs/firmware/firmware-s3.bin
+          cp release_assets/partitions-esp32s3-${TAG}.bin docs/firmware/partitions-s3.bin
+          cp release_assets/bootloader-esp32s3-${TAG}.bin docs/firmware/bootloader-s3.bin
+          cp release_assets/firmware-esp32s3-merged-${TAG}.bin docs/firmware/firmware-esp32s3-merged.bin
+
+          if [ -f release_assets/firmware-esp32c5-${TAG}.bin ]; then
+            cp release_assets/firmware-esp32c5-${TAG}.bin docs/firmware/firmware-c5.bin
+            cp release_assets/partitions-esp32c5-${TAG}.bin docs/firmware/partitions-c5.bin
+            cp release_assets/bootloader-esp32c5-${TAG}.bin docs/firmware/bootloader-c5.bin
+            cp release_assets/firmware-esp32c5-merged-${TAG}.bin docs/firmware/firmware-esp32c5-merged.bin
+          fi
+
+          if [ -f release_assets/firmware-esp32c6-${TAG}.bin ]; then
+            cp release_assets/firmware-esp32c6-${TAG}.bin docs/firmware/firmware-c6.bin
+            cp release_assets/partitions-esp32c6-${TAG}.bin docs/firmware/partitions-c6.bin
+            cp release_assets/bootloader-esp32c6-${TAG}.bin docs/firmware/bootloader-c6.bin
+            cp release_assets/firmware-esp32c6-merged-${TAG}.bin docs/firmware/firmware-esp32c6-merged.bin
+          fi
+
+          if [ -f release_assets/boot_app0.bin ]; then
+            cp release_assets/boot_app0.bin docs/firmware/boot_app0.bin
+          fi
+          cp release_assets/checksums.txt docs/firmware/checksums.txt
+
+          python3 -c "
+          import glob, json, re, datetime
+          ver = '${VER}'
+          for p in glob.glob('docs/manifest*.json'):
+              data = json.load(open(p))
+              data['version'] = ver
+              for b in data.get('builds', []):
+                  for part in b.get('parts', []):
+                      part['path'] = re.sub(r'\?v=[^&]+', '', part['path']) + f'?v={ver}'
+              open(p, 'w').write(json.dumps(data, indent=2) + '\n')
+          vj = {'version': ver, 'name': 'Wi-Fi Fleet Telemetry Monitor', 'build': ver, 'date': datetime.date.today().isoformat()}
+          open('docs/version.json', 'w').write(json.dumps(vj, indent=2) + '\n')
+          "
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/firmware/ docs/manifest*.json docs/version.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(docs): sync web flasher binaries and manifests to ${TAG}"
+            git push origin HEAD:main || echo "::warning::Could not push docs/firmware sync to main (branch protection or diverged history)"
           fi

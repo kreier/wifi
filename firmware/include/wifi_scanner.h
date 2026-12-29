@@ -8,28 +8,39 @@
 
 class WifiScanner {
 public:
-    static void applyCountryVN() {
+    static void applyCountry(const char *countryCode = "VN") {
+        char cc[3] = { 'V', 'N', '\0' };
+        if (countryCode && strlen(countryCode) == 2) {
+            cc[0] = (char)toupper((unsigned char)countryCode[0]);
+            cc[1] = (char)toupper((unsigned char)countryCode[1]);
+        }
+        uint8_t nchan = 13;
+        if ((cc[0] == 'U' && cc[1] == 'S') || (cc[0] == 'C' && cc[1] == 'A')) {
+            nchan = 11;
+        } else if (cc[0] == 'J' && cc[1] == 'P') {
+            nchan = 14;
+        }
         // Must reside in RAM (not static const in flash): ESP32-C5 wifi_set_country() mutates fields in-place
-        wifi_country_t vnCountry = {
-            .cc = "VN",
+        wifi_country_t countryCfg = {
+            .cc = { cc[0], cc[1], '\0' },
             .schan = 1,
-            .nchan = 13,
+            .nchan = nchan,
             .max_tx_power = 20,
             .policy = WIFI_COUNTRY_POLICY_MANUAL
         };
-        esp_wifi_set_country(&vnCountry);
+        esp_wifi_set_country(&countryCfg);
     }
 
-    static std::vector<SurveyItem> performScan(uint32_t &scanDurationMs) {
+    static std::vector<SurveyItem> performScan(uint32_t &scanDurationMs, const char *countryCode = "VN") {
         std::vector<SurveyItem> results;
-        Serial.println(F("[Scanner] Scanning Wi-Fi spectrum..."));
+        Serial.printf("[Scanner] Scanning Wi-Fi spectrum (region: %s)...\n", countryCode ? countryCode : "VN");
 
         // Set station mode for scanning (enable dual-band 2.4 + 5 GHz where supported)
         WiFi.mode(WIFI_STA);
 #if defined(SOC_WIFI_SUPPORT_5G) && SOC_WIFI_SUPPORT_5G
         WiFi.setBandMode(WIFI_BAND_MODE_AUTO);
 #endif
-        applyCountryVN();
+        applyCountry(countryCode);
         WiFi.disconnect();
         delay(100);
 
