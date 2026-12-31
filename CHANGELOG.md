@@ -46,6 +46,18 @@ Full reference & porting guide for `flynn0/T18`: [docs/v1.4.0-reference.md](docs
 - **CI, Tests & Automated Web Flasher Sync**: Added `.github/workflows/ci.yml` and `worker/tests/v140.test.mjs`; updated `build-release.yml` to upload all 5 architectures + `checksums.txt` to R2 and auto-sync `docs/firmware/*`, `docs/manifest*.json`, and `docs/version.json` on release tags.
 - **Note**: `docs/firmware/*.bin` will be rebuilt and synced automatically by GitHub Actions when the `v1.4.0` tag is pushed (PlatformIO was not installed in the authoring environment).
 
+### Added — Post-Release Update (2026-12-31, Firmware unchanged at v1.4.0)
+- **Public Opt-In Environmental Sensor API & OpenAPI 3.1.0 (`worker/src/sensors.ts`, `db.ts`, `admin.ts`, `index.ts`, `frontend.ts`)**:
+  - **Migration `0020_ble_sensor_api_share.sql`**: Added `api_enabled INTEGER NOT NULL DEFAULT 0` to `station_ble_sensor_names`; `setBleSensorName()` now preserves `api_enabled = 1` when clearing a custom display name.
+  - **Admin Toggle Endpoint**: Added `POST /api/admin/sensor/api-access` (Bearer token protected) to publish or unpublish individual BLE environmental sensors per station and invalidate isolate/D1 overview caches.
+  - **Public Read-Only Endpoints (no password required for published sensors)**:
+    - `GET /api/sensors/openapi.json` — OpenAPI 3.1.0 specification with RFC 3339 timestamps and explicit units (`°C`, `%RH`).
+    - `GET /api/sensors` and `GET /api/sensors/:station_id` — Directory of explicitly enabled (`api_enabled = 1`) sensors with resolved names, slugs, latest readings, and direct URLs.
+    - `GET /api/sensors/:station_id/:sensor` (and `/latest`) — Temperature & humidity averaged into exact 10-minute (`600s`) UTC buckets, matched by MAC, custom name, slug, or advertised name (`409` on ambiguous name, `404` when unpublished/missing); supports `hours` (`1..720`, default `24`), `days` (`1..30`), or `from`/`to` (Unix seconds or ISO 8601).
+  - **Dashboard Sharing UI (`worker/src/frontend.ts`)**: Added **`Enable API` / `API On`** toggle and **`🔗 API`** button on BLE sensor cards, opening `#sensorApiModal` with copyable 10-min history URL, latest URL, OpenAPI 3.1.0 URL, and `curl` example.
+  - **Tests**: Added `worker/tests/sensors.test.mjs` covering opt-in filtering, MAC/name/slug/ambiguity resolution, 10-minute bucketing, and OpenAPI 3.1.0 output.
+  - **Firmware unchanged**: Remains at `v1.4.0`.
+
 ---
 
 ## [1.3.4] - 2026-12-29

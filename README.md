@@ -434,6 +434,26 @@ Returns detailed station metadata, latest monitored network measurements, visibl
 ### `GET /api/export?station_id=:id&format=csv|json`
 Downloads recent telemetry for analysis or archival into the `data/` repository directory.
 
+### Environmental Sensor API (Public Opt-In, OpenAPI 3.1.0)
+BLE environmental sensors (temperature `°C` and relative humidity `%RH`) can be individually published from the dashboard UI using the **`Enable API` / `API On`** toggle (admin login required) and shared via the **`🔗 API`** button. Unpublished sensors are never exposed.
+
+- `GET /api/sensors/openapi.json` — OpenAPI 3.1.0 specification (server URL, schemas, units, and query params)
+- `GET /api/sensors` — Lists all stations and their published sensors with names, slugs, latest readings, and direct URLs
+- `GET /api/sensors/:station_id` — Lists published sensors for a single station
+- `GET /api/sensors/:station_id/:sensor` — 10-minute (`600s`) averaged temperature & humidity time series (matches slug, custom name, advertised name, or MAC; accepts `?hours=1..720`, `?days=1..30`, or `?from=&to=` as Unix seconds or ISO 8601)
+- `GET /api/sensors/:station_id/:sensor/latest` — Latest temperature & humidity reading for a published sensor
+
+```bash
+# Machine-readable OpenAPI 3.1.0 spec
+curl https://wifi.kreier.workers.dev/api/sensors/openapi.json
+
+# List published sensors
+curl https://wifi.kreier.workers.dev/api/sensors
+
+# Last 24h at 10-minute resolution
+curl "https://wifi.kreier.workers.dev/api/sensors/MY-STATION/living-room?hours=24"
+```
+
 ---
 
 ## Administrative APIs (Protected by HMAC Bearer Token)
@@ -444,6 +464,8 @@ Downloads recent telemetry for analysis or archival into the `data/` repository 
 - `POST /api/admin/station/update` — Update node description, canary OTA release track, and target firmware version
 - `POST /api/admin/station/delete` — Decommission node with optional cascade telemetry purge
 - `POST /api/admin/data/delete` — Timeframe-based raw measurement and survey pruning
+- `POST /api/admin/sensor/rename` — Set or clear custom display name for a BLE environmental sensor
+- `POST /api/admin/sensor/api-access` — Enable or disable public `/api/sensors` access for a BLE environmental sensor
 
 ---
 

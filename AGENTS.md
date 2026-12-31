@@ -85,7 +85,7 @@ kreier/wifi/
     ├── package.json               # Cloudflare Worker dependencies and scripts
     ├── tsconfig.json              # TypeScript compiler configuration
     ├── wrangler.toml              # Cloudflare Worker, D1 bindings, env vars & crons
-    ├── migrations/                # D1 SQL migrations (0001 through 0018)
+    ├── migrations/                # D1 SQL migrations (0001 through 0020)
     └── src/
         ├── index.ts               # Worker router: routes requests to API, OTA, or Frontend
         ├── admin.ts               # Admin auth, fleet management, alerts & config APIs
@@ -97,6 +97,7 @@ kreier/wifi/
         ├── frontend.ts            # Single-source HTML/CSS/JS dashboard generator
         ├── ota.ts                 # OTA SemVer 2.0.0 evaluation, SHA-256 lookup & binary streaming proxy
         ├── register.ts            # One-time bootstrap registration & token generation
+        ├── sensors.ts             # Public opt-in BLE sensor API (10-min temp/humidity) & OpenAPI 3.1 spec
         ├── station_config.ts      # Encrypted device config pull/report endpoints
         ├── telemetry.ts           # Telemetry ingestion, monotonicity, cache patch & async alerts
         └── types.ts               # TypeScript interfaces for API, D1, and ESP32 telemetry
@@ -246,6 +247,8 @@ npx wrangler deploy --keep-vars
 | `/api/admin/alerts/config` | `GET`/`POST` | Bearer | Read (masked webhook URL) or update alerting thresholds & webhook settings |
 | `/api/admin/alerts/test` | `POST` | Bearer | Sends a test webhook notification |
 | `/api/admin/alerts/history` | `GET` | Bearer | Lists recent alert trigger/recovery states |
+| `/api/admin/sensor/rename` | `POST` | Bearer | Sets or clears custom display name for a BLE environmental sensor (`station_ble_sensor_names`) |
+| `/api/admin/sensor/api-access` | `POST` | Bearer | Toggles public `/api/sensors` opt-in publishing (`api_enabled`) for a BLE environmental sensor |
 | `/api/station/:id/target-version` | `POST` | Bearer | Protected per-station OTA target override (`https://` `ota_url` validation) |
 
 ---
@@ -293,11 +296,12 @@ To avoid style collisions between the two distinct heatmap components:
 - Timeframe controls include `24h`, `48h`, `7d` (raw `station_ble_sensor_readings`), plus `30d` and `90d` (long-term `daily_sensor_summaries` rollups via `type=sensor_daily`).
 - Uses an equidistant linear timestamp X-axis (`min: cutoffSec`, `max: nowSec`) with `spanGaps: false` and explicit `null` gap markers (`> 90 min` raw, `> 48h` daily).
 - State persists in `localStorage` via `wifi_ble_sensor_mode`, `wifi_ble_sensor_metric`, and `wifi_ble_sensor_selected_<stationId>`.
+- **Public API Sharing**: Each sensor card includes an admin-gated **`Enable API` / `API On`** toggle (`POST /api/admin/sensor/api-access`, Migration `0020`) and, when enabled, a public **`🔗 API`** button opening `#sensorApiModal` with copyable 10-min history URL, latest URL, OpenAPI 3.1.0 URL (`/api/sensors/openapi.json`), and `curl` example.
 
 ### v1.4.0 Security & Fleet Operations Reference
 - **Fail-Closed Secrets**: `ADMIN_USERNAME`, `ADMIN_PASSWORD`, and `MASTER_PHRASE` must be set via `wrangler secret put` (never committed in `wrangler.toml`); `MONITOR_SECRET` is required for `monitor-worker` mutations. Optional `CONFIG_KEK` wraps encrypted Wi-Fi configs at rest in D1.
 - **CA-Pinned TLS & SHA-256 OTA**: Firmware uses `firmware/include/trusted_ca.h` instead of `client.setInsecure()`, and `ota_manager.h` stream-verifies SHA-256 digests from `/api/ota` before activating a new OTA partition.
 - **Monotonic Latest Snapshots & Ring Buffer v3**: All `station_latest_*` upserts guard with `WHERE excluded.timestamp >= <table>.timestamp`, and `SpoolManager` uses circular v3 records with bounds checks and verified XOR checksums.
-- **Current Table Names**: Discovered APs live in `station_latest_scan.discovered_aps_json`, discovered 802.15.4 nodes live in `station_latest_802154.discovered_nodes_json`, and channel scans live in `station_channel_scans` (Migration `0017`). Migration `0018` adds `daily_sensor_summaries`, `alert_config`, `alert_state`, `admin_login_attempts`, `measurements.rssi`, and station health telemetry columns.
+- **Current Table Names**: Discovered APs live in `station_latest_scan.discovered_aps_json`, discovered 802.15.4 nodes live in `station_latest_802154.discovered_nodes_json`, and channel scans live in `station_channel_scans` (Migration `0017`). Migration `0018` adds `daily_sensor_summaries`, `alert_config`, `alert_state`, `admin_login_attempts`, `measurements.rssi`, and station health telemetry columns. Migration `0019` converts hot tables to `WITHOUT ROWID`. Migration `0020` adds `api_enabled` to `station_ble_sensor_names` for opt-in public `/api/sensors` publishing.
 - **Porting Guide for `flynn0/T18`**: See [docs/v1.4.0-reference.md](docs/v1.4.0-reference.md) and [ADR 0007](docs/adr/0007-v140-security-reliability-and-fleet-features.md).
 ```
