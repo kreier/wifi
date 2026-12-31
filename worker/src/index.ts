@@ -13,6 +13,7 @@ import { handleScheduledMaintenance } from "./cron";
 import { renderDashboardHtml } from "./frontend";
 import { handleAdminApi } from "./admin";
 import { handleStationConfig } from "./station_config";
+import { handleSensorsApi } from "./sensors";
 
 interface ManifestBuildSpec {
   chipFamily: string;
@@ -161,6 +162,12 @@ export default {
 
       if (path === "/api/export" && request.method === "GET") {
         return await handleApiExport(request, env);
+      }
+
+      // 5b. Public Opt-in Environmental Sensor API (10-min temperature & humidity + OpenAPI 3.1)
+      if (path === "/api/sensors" || path.startsWith("/api/sensors/")) {
+        const subPath = path === "/api/sensors" ? "" : path.substring("/api/sensors/".length);
+        return await handleSensorsApi(subPath, request, env);
       }
 
       // 6. Admin & Fleet Management APIs

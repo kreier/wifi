@@ -321,12 +321,31 @@ export interface BleSensorReadingRecord {
   mac: string;
   name?: string | null;
   custom_name?: string | null;
+  api_enabled?: number | boolean;
   vendor?: string | null;
   ble_ver?: string | null;
   temp_c?: number | null;
   humidity?: number | null;
   battery?: number | null;
   rssi?: number | null;
+}
+
+export interface SensorApiDirectoryRow {
+  station_id: string;
+  mac: string;
+  timestamp: number;
+  advertised_name: string | null;
+  custom_name: string | null;
+  api_enabled: number;
+  temp_c: number | null;
+  humidity: number | null;
+}
+
+export interface SensorApiReading {
+  timestamp: number;
+  iso: string;
+  temp_c: number | null;
+  humidity: number | null;
 }
 
 export interface I154NodePayload {

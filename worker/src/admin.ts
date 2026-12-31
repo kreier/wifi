@@ -696,6 +696,36 @@ export async function handleAdminApi(subPath: string, request: Request, env: Env
     }
   }
 
+  // 10b. Enable/Disable Public API Sharing for an Environmental BLE Sensor
+  if (subPath === "sensor/api-access" && request.method === "POST") {
+    try {
+      const body = await request.json() as Record<string, unknown>;
+      const stationId = String(body.station_id || "").trim();
+      const mac = String(body.mac || "").trim().toUpperCase();
+      const apiEnabled = Boolean(body.api_enabled);
+
+      if (!stationId || !mac) {
+        return jsonResponse({ error: "Missing required station_id or mac" }, 400);
+      }
+
+      await db.setBleSensorApiEnabled(stationId, mac, apiEnabled);
+      invalidateMemoryCache(stationId);
+      await db.invalidateOverviewCache(stationId);
+
+      return jsonResponse({
+        success: true,
+        station_id: stationId,
+        mac,
+        api_enabled: apiEnabled,
+        message: apiEnabled
+          ? `Public sensor API enabled for '${mac}'`
+          : `Public sensor API disabled for '${mac}'`
+      });
+    } catch (e: unknown) {
+      return jsonResponse({ error: e instanceof Error ? e.message : "Failed to update sensor API access" }, 500);
+    }
+  }
+
   // 11. Alerting & Webhook Configuration
   if (subPath === "alerts/config" && request.method === "GET") {
     const cfg = await db.getAlertConfig();

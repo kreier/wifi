@@ -21,7 +21,8 @@ import {
   DailySensorSummaryRecord,
   AlertConfigRecord,
   AlertStateRecord,
-  FleetStationOverview
+  FleetStationOverview,
+  SensorApiDirectoryRow
 } from "./types";
 import { compareSemVer } from "./ota";
 
@@ -55,6 +56,28 @@ export class Database {
       const msg = String(e?.message || e || "");
       if (!msg.toLowerCase().includes("duplicate column")) {
         throw e;
+      }
+    }
+  }
+
+  private async ensureSensorApiColumn(): Promise<void> {
+    try {
+      await this.db.prepare("ALTER TABLE station_ble_sensor_names ADD COLUMN api_enabled INTEGER NOT NULL DEFAULT 0").run();
+    } catch (e: any) {
+      const msg = String(e?.message || e || "").toLowerCase();
+      if (!msg.includes("duplicate column")) {
+        if (msg.includes("no such table")) {
+          await this.ensureC6Schema();
+          try {
+            await this.db.prepare("ALTER TABLE station_ble_sensor_names ADD COLUMN api_enabled INTEGER NOT NULL DEFAULT 0").run();
+          } catch (e2: any) {
+            if (!String(e2?.message || e2 || "").toLowerCase().includes("duplicate column")) {
+              throw e2;
+            }
+          }
+        } else {
+          throw e;
+        }
       }
     }
   }
@@ -96,6 +119,7 @@ export class Database {
       )`,
       `CREATE TABLE IF NOT EXISTS station_ble_sensor_names (
         station_id TEXT NOT NULL, mac TEXT NOT NULL, custom_name TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        api_enabled INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (station_id, mac)
       )`
     ];
@@ -1224,9 +1248,9 @@ export class Database {
   }
 
   async getLatestBleSensors(stationId: string): Promise<BleSensorReadingRecord[]> {
-    try {
+    const queryWithApi = async () => {
       const res = await this.db.prepare(`
-        SELECT s.*, n.custom_name AS custom_name
+        SELECT s.*, n.custom_name AS custom_name, COALESCE(n.api_enabled, 0) AS api_enabled
         FROM station_latest_ble_sensors s
         LEFT JOIN station_ble_sensor_names n
           ON n.station_id = s.station_id AND UPPER(n.mac) = UPPER(s.mac)
@@ -1236,16 +1260,35 @@ export class Database {
       return (res.results || []).map(r => ({
         ...r,
         name: (r.custom_name && r.custom_name.trim()) ? r.custom_name.trim() : r.name,
-        custom_name: r.custom_name ?? null
+        custom_name: (r.custom_name && r.custom_name.trim()) ? r.custom_name.trim() : null,
+        api_enabled: Boolean(r.api_enabled)
       }));
-    } catch {
+    };
+    try {
+      return await queryWithApi();
+    } catch (err: any) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such column") && msg.includes("api_enabled")) {
+        try {
+          await this.ensureSensorApiColumn();
+          return await queryWithApi();
+        } catch {}
+      }
       try {
         const res = await this.db.prepare(`
-          SELECT * FROM station_latest_ble_sensors
-          WHERE station_id = ?
-          ORDER BY timestamp DESC
+          SELECT s.*, n.custom_name AS custom_name
+          FROM station_latest_ble_sensors s
+          LEFT JOIN station_ble_sensor_names n
+            ON n.station_id = s.station_id AND UPPER(n.mac) = UPPER(s.mac)
+          WHERE s.station_id = ?
+          ORDER BY s.timestamp DESC
         `).bind(stationId).all<BleSensorReadingRecord>();
-        return res.results || [];
+        return (res.results || []).map(r => ({
+          ...r,
+          name: (r.custom_name && r.custom_name.trim()) ? r.custom_name.trim() : r.name,
+          custom_name: (r.custom_name && r.custom_name.trim()) ? r.custom_name.trim() : null,
+          api_enabled: false
+        }));
       } catch {
         return [];
       }
@@ -1258,8 +1301,13 @@ export class Database {
     const now = Math.floor(Date.now() / 1000);
     const run = async () => {
       if (!trimmed) {
+        // Preserve row if api_enabled = 1 so clearing a custom name does not disable the shared API
         await this.db
-          .prepare("DELETE FROM station_ble_sensor_names WHERE station_id = ? AND UPPER(mac) = ?")
+          .prepare("UPDATE station_ble_sensor_names SET custom_name = '', updated_at = ? WHERE station_id = ? AND UPPER(mac) = ?")
+          .bind(now, stationId, normMac)
+          .run();
+        await this.db
+          .prepare("DELETE FROM station_ble_sensor_names WHERE station_id = ? AND UPPER(mac) = ? AND COALESCE(api_enabled, 0) = 0")
           .bind(stationId, normMac)
           .run();
       } else {
@@ -1278,8 +1326,38 @@ export class Database {
     try {
       await run();
     } catch (err: any) {
-      if (String(err?.message || err || "").toLowerCase().includes("no such table")) {
-        await this.ensureC6Schema();
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such table") || msg.includes("no such column")) {
+        await this.ensureSensorApiColumn();
+        await run();
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  async setBleSensorApiEnabled(stationId: string, mac: string, enabled: boolean): Promise<void> {
+    const normMac = mac.trim().toUpperCase();
+    const flag = enabled ? 1 : 0;
+    const now = Math.floor(Date.now() / 1000);
+    const run = async () => {
+      await this.db
+        .prepare(`
+          INSERT INTO station_ble_sensor_names (station_id, mac, custom_name, updated_at, api_enabled)
+          VALUES (?, ?, '', ?, ?)
+          ON CONFLICT(station_id, mac) DO UPDATE SET
+            api_enabled = excluded.api_enabled,
+            updated_at = excluded.updated_at
+        `)
+        .bind(stationId, normMac, now, flag)
+        .run();
+    };
+    try {
+      await run();
+    } catch (err: any) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such table") || msg.includes("no such column")) {
+        await this.ensureSensorApiColumn();
         await run();
       } else {
         throw err;
@@ -2977,5 +3055,86 @@ export class Database {
     try {
       await this.db.prepare("DELETE FROM admin_login_attempts WHERE ip = ?").bind(ip).run();
     } catch {}
+  }
+
+  async getAllBleSensorsWithNames(onlyEnabled: boolean = false): Promise<SensorApiDirectoryRow[]> {
+    const filterSql = onlyEnabled ? "AND COALESCE(n.api_enabled, 0) = 1" : "";
+    try {
+      const res = await this.db.prepare(`
+        SELECT s.station_id, s.mac, s.timestamp,
+               s.name AS advertised_name,
+               NULLIF(TRIM(n.custom_name), '') AS custom_name,
+               COALESCE(n.api_enabled, 0) AS api_enabled,
+               s.temp_c, s.humidity
+        FROM station_latest_ble_sensors s
+        INNER JOIN stations st ON st.station_id = s.station_id
+        LEFT JOIN station_ble_sensor_names n
+          ON n.station_id = s.station_id AND UPPER(n.mac) = UPPER(s.mac)
+        WHERE COALESCE(st.is_hidden, 0) = 0 ${filterSql}
+        ORDER BY s.station_id ASC, COALESCE(NULLIF(TRIM(n.custom_name), ''), s.name, s.mac) ASC
+      `).all<SensorApiDirectoryRow>();
+      return res.results || [];
+    } catch (err: any) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such column") && msg.includes("api_enabled")) {
+        try {
+          await this.ensureSensorApiColumn();
+          return await this.getAllBleSensorsWithNames(onlyEnabled);
+        } catch {}
+      }
+      return [];
+    }
+  }
+
+  async getStationBleSensorsWithNames(stationId: string, onlyEnabled: boolean = false): Promise<SensorApiDirectoryRow[]> {
+    const filterSql = onlyEnabled ? "AND COALESCE(n.api_enabled, 0) = 1" : "";
+    try {
+      const res = await this.db.prepare(`
+        SELECT s.station_id, s.mac, s.timestamp,
+               s.name AS advertised_name,
+               NULLIF(TRIM(n.custom_name), '') AS custom_name,
+               COALESCE(n.api_enabled, 0) AS api_enabled,
+               s.temp_c, s.humidity
+        FROM station_latest_ble_sensors s
+        LEFT JOIN station_ble_sensor_names n
+          ON n.station_id = s.station_id AND UPPER(n.mac) = UPPER(s.mac)
+        WHERE s.station_id = ? ${filterSql}
+        ORDER BY COALESCE(NULLIF(TRIM(n.custom_name), ''), s.name, s.mac) ASC
+      `).bind(stationId).all<SensorApiDirectoryRow>();
+      return res.results || [];
+    } catch (err: any) {
+      const msg = String(err?.message || err || "").toLowerCase();
+      if (msg.includes("no such column") && msg.includes("api_enabled")) {
+        try {
+          await this.ensureSensorApiColumn();
+          return await this.getStationBleSensorsWithNames(stationId, onlyEnabled);
+        } catch {}
+      }
+      return [];
+    }
+  }
+
+  async getBleSensorTempHumidityRange(
+    stationId: string,
+    mac: string,
+    fromTs: number,
+    toTs: number,
+    limit: number = 25000
+  ): Promise<Array<{ timestamp: number; temp_c: number | null; humidity: number | null }>> {
+    const normMac = mac.trim().toUpperCase();
+    const safeLimit = Math.min(25000, Math.max(1, limit));
+    try {
+      const res = await this.db.prepare(`
+        SELECT timestamp, temp_c, humidity
+        FROM station_ble_sensor_readings
+        WHERE station_id = ? AND timestamp >= ? AND timestamp <= ? AND UPPER(mac) = ?
+        ORDER BY timestamp ASC
+        LIMIT ?
+      `).bind(stationId, fromTs, toTs, normMac, safeLimit)
+        .all<{ timestamp: number; temp_c: number | null; humidity: number | null }>();
+      return res.results || [];
+    } catch {
+      return [];
+    }
   }
 }

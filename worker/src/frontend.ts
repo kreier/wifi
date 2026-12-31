@@ -2765,6 +2765,61 @@ export function renderDashboardHtml(): string {
     </div>
   </div>
 
+  <!-- Environmental BLE Sensor Public API Modal -->
+  <div id="sensorApiModal" class="modal-backdrop" onclick="onSensorApiBackdropClick(event)">
+    <div class="modal-window" onclick="event.stopPropagation()" style="max-width: 600px;">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span>🔗 Environmental Sensor API</span>
+          <span id="sensorApiStatusBadge" class="brand-tag" style="background:rgba(16,185,129,0.18);color:#10b981;">API On</span>
+        </div>
+        <button class="modal-close-btn" onclick="closeSensorApiModal()" title="Close dialog">✕</button>
+      </div>
+      <div class="modal-body" style="padding: 1.25rem; display: flex; flex-direction: column; gap: 0.85rem;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap; font-size:0.82rem; color:var(--text-muted);">
+          <div>Sensor: <strong id="sensorApiNameLabel" style="color:var(--text-main);">--</strong> <span id="sensorApiMacLabel" style="font-family:monospace; font-size:0.75rem;">--</span></div>
+          <div>10-min resolution · °C &amp; %RH</div>
+        </div>
+        <div class="admin-input-group">
+          <label for="sensorApiHistoryUrl">10-Minute History URL (default 24h; supports ?hours=1..720, ?days=1..30, ?from=&amp;to=)</label>
+          <div style="display:flex; gap:0.4rem;">
+            <input type="text" id="sensorApiHistoryUrl" readonly style="font-family:monospace; font-size:0.76rem; flex:1;" onclick="this.select()" />
+            <button type="button" class="admin-btn secondary" onclick="copySensorApiField('sensorApiHistoryUrl', this)" style="white-space:nowrap;">Copy</button>
+          </div>
+        </div>
+        <div class="admin-input-group">
+          <label for="sensorApiLatestUrl">Latest Reading URL</label>
+          <div style="display:flex; gap:0.4rem;">
+            <input type="text" id="sensorApiLatestUrl" readonly style="font-family:monospace; font-size:0.76rem; flex:1;" onclick="this.select()" />
+            <button type="button" class="admin-btn secondary" onclick="copySensorApiField('sensorApiLatestUrl', this)" style="white-space:nowrap;">Copy</button>
+          </div>
+        </div>
+        <div class="admin-input-group">
+          <label for="sensorApiOpenApiUrl">OpenAPI 3.1.0 Specification URL</label>
+          <div style="display:flex; gap:0.4rem;">
+            <input type="text" id="sensorApiOpenApiUrl" readonly style="font-family:monospace; font-size:0.76rem; flex:1;" onclick="this.select()" />
+            <button type="button" class="admin-btn secondary" onclick="copySensorApiField('sensorApiOpenApiUrl', this)" style="white-space:nowrap;">Copy</button>
+          </div>
+        </div>
+        <div class="admin-input-group">
+          <label for="sensorApiCurlCmd">cURL Example</label>
+          <div style="display:flex; gap:0.4rem;">
+            <input type="text" id="sensorApiCurlCmd" readonly style="font-family:monospace; font-size:0.74rem; flex:1;" onclick="this.select()" />
+            <button type="button" class="admin-btn secondary" onclick="copySensorApiField('sensorApiCurlCmd', this)" style="white-space:nowrap;">Copy</button>
+          </div>
+        </div>
+        <div id="sensorApiError" style="display:none; padding:0.5rem 0.75rem; border-radius:0.35rem; background:rgba(239,68,68,0.15); border:1px solid var(--danger); color:var(--danger); font-size:0.8rem;"></div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-top:0.25rem; flex-wrap:wrap;">
+          <button type="button" id="sensorApiToggleModalBtn" class="admin-btn secondary" onclick="toggleSensorApiFromModal()">Disable Public API</button>
+          <div style="display:flex; gap:0.5rem;">
+            <a id="sensorApiOpenLink" href="#" target="_blank" rel="noopener noreferrer" class="admin-btn secondary" style="text-decoration:none; display:inline-flex; align-items:center;">Open JSON ↗</a>
+            <button type="button" class="admin-btn primary" onclick="closeSensorApiModal()">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Fleet Overview Modal -->
   <div id="fleetModal" class="modal-backdrop" onclick="if(event.target && event.target.id==='fleetModal') closeFleetModal()">
     <div class="modal-window large" onclick="event.stopPropagation()" style="max-width: 1080px;">
@@ -9544,6 +9599,191 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    let pendingApiSensorMac = "";
+    let pendingApiSensorEnabled = false;
+
+    function slugifyBleSensorName(val) {
+      return String(val || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+    }
+
+    function getBleSensorApiUrls(stationId, sensorObj) {
+      const origin = API_BASE || window.location.origin;
+      const effectiveName = (sensorObj && sensorObj.name && String(sensorObj.name).trim())
+        ? String(sensorObj.name).trim()
+        : String((sensorObj && sensorObj.mac) || "");
+      const macClean = String((sensorObj && sensorObj.mac) || "").toUpperCase().replace(/[^0-9A-F]/g, "").toLowerCase();
+      const slug = slugifyBleSensorName(effectiveName) || macClean;
+      const base = origin + "/api/sensors/" + encodeURIComponent(stationId) + "/" + encodeURIComponent(slug);
+      return {
+        slug: slug,
+        historyUrl: base + "?hours=24",
+        latestUrl: base + "/latest",
+        openApiUrl: origin + "/api/sensors/openapi.json",
+        curlCmd: 'curl "' + base + '?hours=24"'
+      };
+    }
+
+    function findLatestBleSensor(mac) {
+      const target = String(mac || "").toUpperCase();
+      const latest = (currentStationData && Array.isArray(currentStationData.latest_ble_sensors))
+        ? currentStationData.latest_ble_sensors
+        : [];
+      return latest.find(function(s) { return String(s.mac || "").toUpperCase() === target; }) || null;
+    }
+
+    function openSensorApiModal(mac) {
+      if (!currentStationId || !mac) return;
+      const sensor = findLatestBleSensor(mac);
+      if (!sensor) return;
+      pendingApiSensorMac = String(sensor.mac || "").toUpperCase();
+      pendingApiSensorEnabled = Boolean(sensor.api_enabled);
+      const urls = getBleSensorApiUrls(currentStationId, sensor);
+
+      const badge = document.getElementById("sensorApiStatusBadge");
+      const nameLbl = document.getElementById("sensorApiNameLabel");
+      const macLbl = document.getElementById("sensorApiMacLabel");
+      const histInp = document.getElementById("sensorApiHistoryUrl");
+      const latestInp = document.getElementById("sensorApiLatestUrl");
+      const specInp = document.getElementById("sensorApiOpenApiUrl");
+      const curlInp = document.getElementById("sensorApiCurlCmd");
+      const openLink = document.getElementById("sensorApiOpenLink");
+      const toggleBtn = document.getElementById("sensorApiToggleModalBtn");
+      const errBox = document.getElementById("sensorApiError");
+
+      if (nameLbl) nameLbl.innerText = sensor.name || sensor.mac;
+      if (macLbl) macLbl.innerText = "(" + sensor.mac + ")";
+      if (histInp) histInp.value = urls.historyUrl;
+      if (latestInp) latestInp.value = urls.latestUrl;
+      if (specInp) specInp.value = urls.openApiUrl;
+      if (curlInp) curlInp.value = urls.curlCmd;
+      if (openLink) openLink.href = urls.historyUrl;
+      if (errBox) errBox.style.display = "none";
+
+      if (badge) {
+        if (pendingApiSensorEnabled) {
+          badge.innerText = "API On";
+          badge.style.background = "rgba(16,185,129,0.18)";
+          badge.style.color = "#10b981";
+        } else {
+          badge.innerText = "API Off";
+          badge.style.background = "rgba(148,163,184,0.18)";
+          badge.style.color = "var(--text-muted)";
+        }
+      }
+      if (toggleBtn) {
+        toggleBtn.innerText = pendingApiSensorEnabled ? "Disable Public API" : "Enable Public API";
+      }
+
+      const modal = document.getElementById("sensorApiModal");
+      if (modal) modal.classList.add("active");
+    }
+
+    function closeSensorApiModal() {
+      const modal = document.getElementById("sensorApiModal");
+      if (modal) modal.classList.remove("active");
+      pendingApiSensorMac = "";
+    }
+
+    function onSensorApiBackdropClick(e) {
+      if (e.target && e.target.id === "sensorApiModal") closeSensorApiModal();
+    }
+
+    async function copySensorApiField(inputId, btn) {
+      const inp = document.getElementById(inputId);
+      if (!inp) return;
+      const text = inp.value || "";
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          inp.select();
+          document.execCommand("copy");
+        }
+        if (btn) {
+          const orig = btn.innerText;
+          btn.innerText = "Copied!";
+          setTimeout(function() { btn.innerText = orig; }, 1400);
+        }
+      } catch {
+        inp.select();
+      }
+    }
+
+    async function setBleSensorApiEnabledRequest(mac, nextEnabled, openModalOnEnable) {
+      if (!currentStationId || !mac) return;
+      if (!getAdminToken()) {
+        closeSensorApiModal();
+        openSettingsModal();
+        const loginErr = document.getElementById("adminLoginError");
+        if (loginErr) {
+          loginErr.innerText = "Please log in with administrator credentials to change sensor API access.";
+          loginErr.style.display = "block";
+        }
+        return;
+      }
+      const errBox = document.getElementById("sensorApiError");
+      if (errBox) errBox.style.display = "none";
+      try {
+        const res = await fetch(API_BASE + "/api/admin/sensor/api-access", {
+          method: "POST",
+          headers: getAdminAuthHeaders(),
+          body: JSON.stringify({
+            station_id: currentStationId,
+            mac: mac,
+            api_enabled: Boolean(nextEnabled)
+          })
+        });
+        const data = await res.json();
+        if (res.status === 401) {
+          clearAdminToken();
+          closeSensorApiModal();
+          openSettingsModal();
+          const loginErr = document.getElementById("adminLoginError");
+          if (loginErr) {
+            loginErr.innerText = "Admin session expired. Please log in again.";
+            loginErr.style.display = "block";
+          }
+          return;
+        }
+        if (res.ok && data.success) {
+          await loadStationDetails(currentStationId, true);
+          if (openModalOnEnable && nextEnabled) {
+            openSensorApiModal(mac);
+          } else if (document.getElementById("sensorApiModal") && document.getElementById("sensorApiModal").classList.contains("active")) {
+            openSensorApiModal(mac);
+          }
+        } else if (errBox && document.getElementById("sensorApiModal").classList.contains("active")) {
+          errBox.innerText = data.error || "Failed to update sensor API access.";
+          errBox.style.display = "block";
+        }
+      } catch {
+        if (errBox && document.getElementById("sensorApiModal").classList.contains("active")) {
+          errBox.innerText = "Failed to communicate with admin endpoint.";
+          errBox.style.display = "block";
+        }
+      }
+    }
+
+    function onToggleBleSensorApiBtnClick(btn) {
+      const mac = btn.getAttribute("data-mac") || "";
+      const currentlyEnabled = btn.getAttribute("data-enabled") === "1";
+      setBleSensorApiEnabledRequest(mac, !currentlyEnabled, !currentlyEnabled);
+    }
+
+    function onShowBleSensorApiBtnClick(btn) {
+      const mac = btn.getAttribute("data-mac") || "";
+      openSensorApiModal(mac);
+    }
+
+    function toggleSensorApiFromModal() {
+      if (!pendingApiSensorMac) return;
+      setBleSensorApiEnabledRequest(pendingApiSensorMac, !pendingApiSensorEnabled, false);
+    }
+
     function renderBleSensorsSection(data) {
       const sec = document.getElementById("bleSensorsSection");
       const cardsEl = document.getElementById("bleSensorsCards");
@@ -9589,6 +9829,15 @@ export function renderDashboardHtml(): string {
         const selIndicator = isSelected
           ? ('<span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:' + sensorColor + '; flex-shrink:0;" title="Shown on chart"></span>')
           : '<span style="display:inline-block; width:9px; height:9px; border-radius:50%; border:1.5px solid var(--text-muted); flex-shrink:0;" title="Click card to show on chart"></span>';
+        const apiEnabled = Boolean(s.api_enabled);
+        const apiToggleStyle = apiEnabled
+          ? "padding:0.1rem 0.4rem; font-size:0.68rem; border-radius:0.3rem; background:rgba(16,185,129,0.18); border:1px solid rgba(16,185,129,0.5); color:#10b981;"
+          : "padding:0.1rem 0.4rem; font-size:0.68rem; border-radius:0.3rem;";
+        const apiToggleLabel = apiEnabled ? "API On" : "Enable API";
+        const apiToggleTitle = apiEnabled ? "Click to disable public sensor API" : "Click to publish sensor on public /api/sensors endpoint";
+        const showApiBtn = apiEnabled
+          ? ('<button type="button" class="admin-btn secondary" style="padding:0.1rem 0.4rem; font-size:0.68rem; border-radius:0.3rem;" data-mac="' + escapeHtml(s.mac) + '" onclick="event.stopPropagation(); onShowBleSensorApiBtnClick(this)" title="Show and copy public API URLs &amp; OpenAPI spec">🔗 API</button>')
+          : "";
         cardsHtml += '<div class="metric-box" style="padding:0.85rem; text-align:left; cursor:pointer; transition:border-color 0.15s ease, opacity 0.15s ease; ' + borderStyle + '" data-mac="' + escapeHtml(macUpper) + '" onclick="onBleSensorCardClick(this)" title="' + (bleSensorViewMode === "compare" ? "Click to toggle sensor in comparison chart" : "Click to display this sensor on chart") + '">' +
           '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.4rem;">' +
             '<div style="min-width:0;">' +
@@ -9596,6 +9845,8 @@ export function renderDashboardHtml(): string {
                 selIndicator +
                 '<strong style="font-size:0.95rem;">' + title + '</strong>' +
                 '<button type="button" class="admin-btn secondary" style="padding:0.1rem 0.35rem; font-size:0.7rem; border-radius:0.3rem;" data-mac="' + escapeHtml(s.mac) + '" data-name="' + editVal + '" onclick="event.stopPropagation(); onEditBleSensorBtnClick(this)" title="Edit sensor name">✏️</button>' +
+                '<button type="button" class="admin-btn secondary" style="' + apiToggleStyle + '" data-mac="' + escapeHtml(s.mac) + '" data-enabled="' + (apiEnabled ? "1" : "0") + '" onclick="event.stopPropagation(); onToggleBleSensorApiBtnClick(this)" title="' + apiToggleTitle + '">' + apiToggleLabel + '</button>' +
+                showApiBtn +
               '</div>' +
               '<div style="font-size:0.72rem; color:var(--text-muted); font-family:monospace;">' + escapeHtml(s.mac) + '</div>' +
             '</div>' +
